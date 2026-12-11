@@ -105,6 +105,12 @@ Dev-only routes:
 - `/sandbox?players=4&mode=classic|rush&map=base|extended`: hot-seat play against the real engine, with no server needed.
 - `/design`: the component gallery.
 
+### Deploy (free)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/wasay-09/hexstead)
+
+`render.yaml` sets up one free Render web service that serves both the app and the game socket. On the free plan the service stays awake while a game is being played, sleeps after 15 idle minutes, and takes about a minute to wake on the next visit. Rooms are kept in memory, so they don't survive a restart.
+
 ### Production
 
 ```bash
