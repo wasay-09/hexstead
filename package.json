@@ -1,0 +1,15 @@
+{
+  "name": "hexstead",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter ./apps/* dev",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "packageManager": "pnpm@10.15.1",
+  "devDependencies": {
+    "@playwright/test": "1.60.0"
+  }
+}

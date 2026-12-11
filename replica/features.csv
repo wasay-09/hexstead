@@ -1,0 +1,38 @@
+feature,area,priority,original,clone,notes
+Random base map (19 tiles 9 ports),board,must,yes,yes,
+Extended 5-6 player map (30 tiles 11 ports),board,must,yes,yes,paywalled in original; free here
+Snake-order setup with 2nd-settlement resources,rules,must,yes,yes,
+Dice roll + production + bank shortage rule,rules,must,yes,yes,
+Discard on 7 with configurable limit,rules,must,yes,yes,
+Robber move + steal + friendly robber,rules,must,yes,yes,
+Roads settlements cities with placement rules,rules,must,yes,yes,
+Longest road (incl. broken roads),rules,must,yes,yes,
+Largest army,rules,must,yes,yes,
+Dev cards: buy + knight/road building/year of plenty/monopoly/VP,rules,must,yes,yes,
+Bank & port trades (4:1 3:1 2:1),trading,must,yes,yes,
+Player trades: offer / accept / decline / confirm / counter / cancel,trading,must,yes,yes,
+Special build phase (5-6),rules,must,yes,yes,
+Win detection + game over screen with stats + dice histogram,rules,must,yes,yes,
+Random dice,dice,must,yes,yes,
+Balanced dice (deck + recent penalty + 7 balancing),dice,must,yes,yes,
+Rush mode (real-time; auto dice timer; vote roll; alternating robber; per-roll dev card),modes,must,yes,yes,
+Create room with shareable code/link,lobby,must,yes,yes,
+Room settings: mode map players VP discard dice friendly robber timer hide bank private,lobby,must,yes,yes,
+Join room / pick color / ready / kick / start,lobby,must,yes,yes,
+Public room list,lobby,should,yes,yes,
+Turn timers + auto actions on timeout,rules,must,yes,yes,
+Reconnect after refresh / dropped connection,network,must,yes,yes,
+Spectate,network,could,yes,partial,works; minimal spectator UI
+In-game chat,social,should,yes,yes,
+Game log,ui,must,yes,yes,
+Dice roll animation,ui,must,yes,yes,
+Resource cards fly from tiles to players,ui,must,yes,yes,
+Dev card play animations (knight monopoly YoP road building) + buy animation,ui,must,yes,yes,
+Build animations (pieces drop in),ui,should,yes,yes,
+Mobile browser: touch pan/zoom; responsive layout,ui,must,yes,yes,
+Sound effects,ui,could,yes,no,later
+Rematch,lobby,should,yes,yes,
+Accounts / ranked / ELO / karma,platform,skip,yes,no,later
+Bots,platform,skip,yes,no,user deferred
+Expansions (seafarers cities&knights 7-8),modes,skip,yes,no,user deferred
+Custom fun maps,board,skip,yes,no,later

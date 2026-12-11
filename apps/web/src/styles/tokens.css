@@ -1,0 +1,190 @@
+/* Hexstead design tokens. Roles, not colours: components only use these names.
+   Source of truth: replica/design/tokens.json. */
+
+:root {
+  --font-display: 'Fraunces Variable', 'Iowan Old Style', Georgia, serif;
+  --font-ui: 'Manrope Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --fs-xs: 0.75rem;   /* 12 */
+  --fs-sm: 0.8125rem; /* 13 */
+  --fs-md: 0.9375rem; /* 15 */
+  --fs-lg: 1.125rem;  /* 18 */
+  --fs-xl: 1.5rem;    /* 24 */
+  --fs-2xl: 2rem;     /* 32 */
+  --fs-3xl: 3rem;     /* 48 */
+
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+
+  --r-xs: 6px;
+  --r-sm: 9px;
+  --r-md: 13px;
+  --r-lg: 18px;
+  --r-xl: 26px;
+  --r-pill: 999px;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --t-fast: 120ms;
+  --t-base: 200ms;
+  --t-slow: 360ms;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+
+  /* Terrain (same in both themes: the island is the island) */
+  --t-brick: #c96a43;
+  --t-brick-ink: #9e4b2b;
+  --t-lumber: #3f7b56;
+  --t-lumber-ink: #2a5a3e;
+  --t-wool: #a5c878;
+  --t-wool-ink: #7fa656;
+  --t-grain: #e8bd4c;
+  --t-grain-ink: #c99a2b;
+  --t-ore: #7d89a0;
+  --t-ore-ink: #5d6880;
+  --t-desert: #e5d19f;
+  --t-desert-ink: #cdb57c;
+
+  /* Player colours (our own hues) */
+  --pc-red: #d9493a;
+  --pc-red-ink: #8f2a1f;
+  --pc-blue: #3d76d8;
+  --pc-blue-ink: #1f4691;
+  --pc-orange: #f08c2c;
+  --pc-orange-ink: #a2530c;
+  --pc-white: #f4eee2;
+  --pc-white-ink: #8a8172;
+  --pc-green: #36a56b;
+  --pc-green-ink: #1c6a42;
+  --pc-purple: #8b5cd2;
+  --pc-purple-ink: #55308f;
+
+  --token-face: #f7eedb;
+  --token-ink: #2a2622;
+  --token-hot: #b8321f;
+  --piece-outline: #1a2126;
+}
+
+/* ── Light ─────────────────────────────────────────────────────────── */
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f5eee1;
+  --bg-deep: #ece2cf;
+  --surface: #fffaf1;
+  --surface-2: #f8efe0;
+  --raised: #ffffff;
+  --border: #e3d6bf;
+  --border-strong: #cdbb9c;
+  --border-input: #8a7f6c;
+  --text: #1d2427;
+  --text-muted: #5b615e;
+  --text-faint: #8a8a80;
+  --accent: #eea53c;
+  --accent-lip: #b9781c;
+  --accent-soft: #f8e1b6;
+  --on-accent: #22190a;
+  --accent-text: #8e5406;
+  --ink-btn: #213038;
+  --ink-btn-lip: #0e171c;
+  --on-ink-btn: #f6eedf;
+  --danger: #a3301f;
+  --danger-soft: #f6d9d2;
+  --success: #2b7a4e;
+  --success-soft: #d5ecdc;
+  --focus: #1b6c8a;
+  --scrim: rgba(28, 24, 18, 0.42);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 1px 2px rgba(60, 42, 20, 0.08), 0 2px 6px rgba(60, 42, 20, 0.06);
+  --shadow-pop: 0 18px 40px -12px rgba(50, 35, 15, 0.28), 0 4px 12px rgba(50, 35, 15, 0.1);
+  --sea: #a9cfcd;
+  --sea-deep: #8fbebd;
+  --sea-line: rgba(255, 255, 255, 0.42);
+  --shore: #efe0b8;
+  --table-glass: rgba(255, 250, 241, 0.86);
+}
+
+/* ── Dark ──────────────────────────────────────────────────────────── */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #11191e;
+    --bg-deep: #0b1114;
+    --surface: #18232a;
+    --surface-2: #141d23;
+    --raised: #213039;
+    --border: #2a3a44;
+    --border-strong: #3d5260;
+    --border-input: #71858f;
+    --text: #f2eadb;
+    --text-muted: #a5b0b2;
+    --text-faint: #75848a;
+    --accent: #f0b24a;
+    --accent-lip: #a8711a;
+    --accent-soft: #3b3020;
+    --on-accent: #1d1608;
+    --accent-text: #f4c06a;
+    --ink-btn: #2b3e49;
+    --ink-btn-lip: #172429;
+    --on-ink-btn: #f2eadb;
+    --danger: #f07563;
+    --danger-soft: #3c2320;
+    --success: #5cc08a;
+    --success-soft: #1c3428;
+    --focus: #7cc7e0;
+    --scrim: rgba(3, 8, 10, 0.6);
+    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-pop: 0 22px 48px -14px rgba(0, 0, 0, 0.7), 0 4px 14px rgba(0, 0, 0, 0.35);
+    --sea: #173a46;
+    --sea-deep: #102c36;
+    --sea-line: rgba(160, 215, 215, 0.13);
+    --shore: #d9c693;
+    --table-glass: rgba(20, 30, 36, 0.86);
+  }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #11191e;
+  --bg-deep: #0b1114;
+  --surface: #18232a;
+  --surface-2: #141d23;
+  --raised: #213039;
+  --border: #2a3a44;
+  --border-strong: #3d5260;
+  --border-input: #71858f;
+  --text: #f2eadb;
+  --text-muted: #a5b0b2;
+  --text-faint: #75848a;
+  --accent: #f0b24a;
+  --accent-lip: #a8711a;
+  --accent-soft: #3b3020;
+  --on-accent: #1d1608;
+  --accent-text: #f4c06a;
+  --ink-btn: #2b3e49;
+  --ink-btn-lip: #172429;
+  --on-ink-btn: #f2eadb;
+  --danger: #f07563;
+  --danger-soft: #3c2320;
+  --success: #5cc08a;
+  --success-soft: #1c3428;
+  --focus: #7cc7e0;
+  --scrim: rgba(3, 8, 10, 0.6);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 22px 48px -14px rgba(0, 0, 0, 0.7), 0 4px 14px rgba(0, 0, 0, 0.35);
+  --sea: #173a46;
+  --sea-deep: #102c36;
+  --sea-line: rgba(160, 215, 215, 0.13);
+  --shore: #d9c693;
+  --table-glass: rgba(20, 30, 36, 0.86);
+}

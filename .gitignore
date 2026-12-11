@@ -1,0 +1,14 @@
+node_modules
+dist
+.DS_Store
+*.log
+.env
+.env.*
+!.env.example
+test-results
+playwright-report
+.vite
+test-results
+playwright-report
+replica/clone-screens/e2e/
+replica/clone-screens/qa/
