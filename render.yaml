@@ -1,0 +1,14 @@
+# Render Blueprint: one free web service that serves the built web app and the
+# WebSocket game server on the same port. https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: hexstead
+    runtime: node
+    plan: free
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @hexstead/web build
+    startCommand: pnpm --filter @hexstead/server start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 22
