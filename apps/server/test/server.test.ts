@@ -15,7 +15,7 @@ let staticDir: string;
 
 beforeAll(async () => {
   staticDir = mkdtempSync(path.join(tmpdir(), 'hexstead-static-'));
-  writeFileSync(path.join(staticDir, 'index.html'), '<!doctype html><title>Hexstead</title>');
+  writeFileSync(path.join(staticDir, 'index.html'), '<!doctype html><title>Hexstead</title><link rel="canonical" href="__SITE_URL__/" /><meta property="og:image" content="__SITE_URL__/og-image.jpg" />');
   mkdirSync(path.join(staticDir, 'assets'));
   writeFileSync(path.join(staticDir, 'assets', 'app.js'), 'console.log(1)');
   server = createServer({ engine: makeFakeEngine(), staticDir, heartbeatMs: 200 });
@@ -48,6 +48,25 @@ describe('http', () => {
 });
 
 describe('websocket', () => {
+  it('SEO: fills site URL from the request, serves robots.txt + sitemap, noindex on room links', async () => {
+    const home = await (await fetch(`http://${base}/`, { headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'play.example.com' } })).text();
+    expect(home).toContain('href="https://play.example.com/"');
+    expect(home).toContain('content="https://play.example.com/og-image.jpg"');
+    expect(home).not.toContain('__SITE_URL__');
+    // a forged host can't inject markup
+    const forged = await (await fetch(`http://${base}/`, { headers: { 'x-forwarded-host': '"><script>x</script>' } })).text();
+    expect(forged).not.toContain('<script>x');
+    const room = await fetch(`http://${base}/room/ABCDE`);
+    expect(room.headers.get('x-robots-tag')).toBe('noindex');
+    expect((await fetch(`http://${base}/`)).headers.get('x-robots-tag')).toBeNull();
+    const robots = await (await fetch(`http://${base}/robots.txt`)).text();
+    expect(robots).toMatch(/Disallow: \/room\//);
+    expect(robots).toMatch(/Sitemap: http:\/\/127\.0\.0\.1:\d+\/sitemap\.xml/);
+    const sitemap = await fetch(`http://${base}/sitemap.xml`);
+    expect(sitemap.headers.get('content-type')).toContain('xml');
+    expect(await sitemap.text()).toContain('<loc>http://127.0.0.1:');
+  });
+
   it('hello → welcome, createRoom → room', async () => {
     const c = new WsClient(`ws://${base}/ws`);
     await c.open();

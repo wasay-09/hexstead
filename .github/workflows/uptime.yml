@@ -1,0 +1,38 @@
+# Uptime monitor + keep-awake for the free Render service.
+# Pings /health every 5 minutes. A failed run means the site is down; GitHub
+# emails the repo owner about failed scheduled runs.
+# Setup: set the repository variable HEALTH_URL, e.g.
+#   gh variable set HEALTH_URL --body https://hexstead.onrender.com/health
+name: Uptime
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping /health
+        env:
+          HEALTH_URL: ${{ vars.HEALTH_URL }}
+        run: |
+          if [ -z "$HEALTH_URL" ]; then
+            echo "::notice::HEALTH_URL is not set yet; skipping. Set it after deploying (see the comment at the top of this file)."
+            exit 0
+          fi
+          # A sleeping free instance takes ~1 min to wake, so allow a long first response.
+          start=$(date +%s)
+          body=$(curl --fail --silent --show-error --max-time 90 --retry 3 --retry-delay 15 --retry-all-errors "$HEALTH_URL")
+          echo "status: up in $(( $(date +%s) - start ))s"
+          echo "$body"
+          echo "$body" | grep -q '"ok":true' || { echo "::error::Unexpected health response"; exit 1; }

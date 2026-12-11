@@ -111,6 +111,12 @@ Dev-only routes:
 
 `render.yaml` sets up one free Render web service that serves both the app and the game socket. On the free plan the service stays awake while a game is being played, sleeps after 15 idle minutes, and takes about a minute to wake on the next visit. Rooms are kept in memory, so they don't survive a restart.
 
+**Uptime monitor.** `.github/workflows/uptime.yml` pings `/health` every 5 minutes. That keeps the free instance awake, and GitHub emails you if a check fails. To switch it on after deploying:
+
+```bash
+gh variable set HEALTH_URL --repo wasay-09/hexstead --body https://<your-app>.onrender.com/health
+```
+
 ### Production
 
 ```bash
