@@ -14,6 +14,9 @@ A real-time multiplayer board game for the browser, as smooth on a phone as it i
 ![PWA](https://img.shields.io/badge/PWA-installable-5a0fc8)
 ![License: MIT](https://img.shields.io/badge/license-MIT-yellow)
 
+### [▶ Play now: hexstead-9m6z.onrender.com](https://hexstead-9m6z.onrender.com)
+<sub>Free hosting: if nobody has played for a while, the first load takes about a minute while the server wakes up.</sub>
+
 <img src="docs/media/game-desktop.jpg" alt="A game in progress on desktop" width="100%" />
 
 </div>
@@ -109,13 +112,7 @@ Dev-only routes:
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/wasay-09/hexstead)
 
-`render.yaml` sets up one free Render web service that serves both the app and the game socket. On the free plan the service stays awake while a game is being played, sleeps after 15 idle minutes, and takes about a minute to wake on the next visit. Rooms are kept in memory, so they don't survive a restart.
-
-**Uptime monitor.** `.github/workflows/uptime.yml` pings `/health` every 5 minutes. That keeps the free instance awake, and GitHub emails you if a check fails. To switch it on after deploying:
-
-```bash
-gh variable set HEALTH_URL --repo wasay-09/hexstead --body https://<your-app>.onrender.com/health
-```
+`render.yaml` sets up one free Render web service that serves both the app and the game socket. On the free plan the service stays awake while a game is being played, sleeps after 15 idle minutes, and takes about a minute to wake on the next visit. While it's asleep it uses none of the 750 free hours a month. Rooms are kept in memory, so they don't survive a restart.
 
 ### Production
 
@@ -151,6 +148,7 @@ PORT=8787 pnpm --filter @hexstead/server start    # serves the app and /ws on on
 pnpm --filter @hexstead/engine test     # 146 rule tests + fuzzing (FUZZ_GAMES=2000 plays 14,000 full games)
 pnpm --filter @hexstead/server test     # 53 tests: rooms, timers, reconnect, hidden info, full games over real sockets
 npx playwright test                     # 20 multi-browser end-to-end flows
+LIVE_URL=https://… npx playwright test -c playwright.live.config.ts   # smoke-test a deployed site
 ```
 
 The fuzzer plays thousands of complete games in every mode and player count. After every single action it checks that cards and pieces are conserved, that every placement was legal, that victory points add up, and that no view leaks hidden information.
