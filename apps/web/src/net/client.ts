@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 import type {
   Action,
   ActionType,
+  BotLevel,
   ChatMessage,
   ClientMsg,
   GameEvent,
@@ -221,6 +222,12 @@ class NetClient {
   }
   kick(player: PlayerId) {
     this.send({ t: 'kick', player });
+  }
+  addBot(level: BotLevel) {
+    this.send({ t: 'addBot', level });
+  }
+  setBotLevel(player: PlayerId, level: BotLevel) {
+    this.send({ t: 'setBotLevel', player, level });
   }
   startGame() {
     this.send({ t: 'startGame' });

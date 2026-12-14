@@ -5,6 +5,9 @@ import '@fontsource-variable/manrope/index.css';
 import './styles/tokens.css';
 import './styles/base.css';
 import { App } from './App';
+import { installSound } from './sound/sound';
+
+installSound();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

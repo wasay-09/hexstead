@@ -4,12 +4,13 @@
 // synchronous, so on Node's single thread actions for a room are processed
 // strictly one at a time (timers fire between handlers, never during one).
 import { randomBytes, randomInt } from 'node:crypto';
-import type { Engine } from './engine';
+import type { BotRng, Engine } from './engine';
 import { sendTo, type Session } from './session';
 import type { Timing } from './timing';
 import { PLAYER_COLORS } from './types';
 import type {
   Action,
+  BotLevel,
   ChatMessage,
   GameEvent,
   GameSettings,
@@ -28,9 +29,15 @@ export interface Seat {
   color: PlayerColor;
   ready: boolean;
   clientId: string;
-  /** null once the player left (only possible while a game is running/finished). */
+  /** null once the player left (only possible while a game is running/finished), and always for bots. */
   session: Session | null;
+  /** Computer player level; null for humans. */
+  bot: BotLevel | null;
 }
+
+/** Original first names for computer players. */
+const BOT_NAMES = ['Juniper', 'Bramble', 'Clover', 'Hazel', 'Rowan', 'Wren', 'Fennel', 'Sorrel', 'Tamsin', 'Marigold', 'Thistle', 'Basil'];
+const BOT_LEVEL_LABEL: Record<BotLevel, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 
 export interface RoomHost {
   engine: Engine;
@@ -41,8 +48,13 @@ export interface RoomHost {
 
 interface MainTimer {
   key: string;
+  /** Same waiting situation, regardless of the offline grace. */
+  baseKey: string;
   kind: 'turn' | 'sub';
+  /** When this timer fires (what clients see). */
   deadline: number;
+  /** When the normal (non-grace) timer would fire; null when there is no timer setting (turnTimer 0). */
+  normalDeadline: number | null;
   handle: ReturnType<typeof setTimeout>;
 }
 
@@ -50,7 +62,15 @@ interface TimerSpec {
   /** Identifies the waiting situation; a new group means a fresh timer. */
   group: string;
   kind: 'turn' | 'sub';
-  ms: number;
+  /** null = no timer for this situation (classic turnTimer 0) — the offline grace still applies. */
+  ms: number | null;
+}
+
+interface BotTimer {
+  handle: ReturnType<typeof setTimeout>;
+  /** State the decision was made on, and the decision (null = fall back to the timeout default). */
+  state: GameState;
+  action: Action | null;
 }
 
 export type Result = string | null; // error message or null on success
@@ -77,7 +97,16 @@ export class Room {
     deadline: number | null;
     handle: ReturnType<typeof setTimeout> | null;
   } | null = null;
-  private tradeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private tradeTimers = new Map<string, { handle: ReturnType<typeof setTimeout> | null; deadline: number; remaining: number }>();
+  /** Main timer frozen while no human player is connected (resumed with its remaining time). */
+  private frozenMain: { baseKey: string; normalRemaining: number | null } | null = null;
+  // ── bots ──
+  private botTimers = new Map<PlayerId, BotTimer>();
+  private botOfferTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private botRngs = new Map<PlayerId, BotRng>();
+  private botCounts = new Map<PlayerId, { key: string; n: number }>();
+  /** A bot whose decision was rejected in this exact state: don't retry until the state changes. */
+  private botStuck = new Map<PlayerId, GameState>();
 
   constructor(
     readonly code: string,
@@ -119,7 +148,8 @@ export class Room {
         color: s.color,
         isHost: s.id === this.hostId,
         ready: s.ready,
-        connected: !!s.session?.conn,
+        connected: s.bot ? true : !!s.session?.conn,
+        ...(s.bot ? { bot: s.bot } : {}),
       })),
       status: this.status,
       spectators: this.spectators.size,
@@ -164,6 +194,7 @@ export class Room {
       ready: false,
       clientId: session.clientId,
       session,
+      bot: null,
     };
     seat.name = this.uniqueName(name);
     if (this.seats.length === 0 || !this.seats.some((s) => s.id === this.hostId)) this.hostId = seat.id;
@@ -189,6 +220,60 @@ export class Room {
     return null;
   }
 
+  // ── bots in the lobby ─────────────────────────────────────────────────────
+
+  addBot(session: Session, level: BotLevel): Result {
+    const h = this.requireHost(session);
+    if (typeof h === 'string') return h;
+    if (this.status !== 'lobby') return 'Bots can only be added in the lobby';
+    if (this.seats.length >= this.settings.maxPlayers) return 'Room is full';
+    const taken = new Set(this.seats.map((s) => s.name.replace(/ \(bot\)$/, '').toLowerCase()));
+    const free = BOT_NAMES.filter((n) => !taken.has(n.toLowerCase()));
+    const base = free.length ? free[randomInt(free.length)] : BOT_NAMES[randomInt(BOT_NAMES.length)];
+    const seat: Seat = {
+      id: this.freeSeatId(),
+      name: '',
+      color: this.freeColor(),
+      ready: true,
+      clientId: `bot:${randomId()}`,
+      session: null,
+      bot: level,
+    };
+    seat.name = this.uniqueName(`${base} (bot)`);
+    this.seats.push(seat);
+    this.systemChat(`${seat.name} joined (${BOT_LEVEL_LABEL[level]})`);
+    this.broadcastRoom();
+    return null;
+  }
+
+  setBotLevel(session: Session, target: PlayerId, level: BotLevel): Result {
+    const h = this.requireHost(session);
+    if (typeof h === 'string') return h;
+    if (this.status !== 'lobby') return 'Bots can only be changed in the lobby';
+    const seat = this.seats.find((s) => s.id === target);
+    if (!seat || !seat.bot) return 'No such bot';
+    if (seat.bot === level) return null;
+    seat.bot = level;
+    this.broadcastRoom();
+    return null;
+  }
+
+  private isBot(id: PlayerId): boolean {
+    return !!this.seats.find((s) => s.id === id)?.bot;
+  }
+
+  /** At least one human player seat has a live connection: only then does the game advance. */
+  private humanConnected(): boolean {
+    return this.seats.some((s) => !s.bot && !!s.session?.conn && s.session.roomCode === this.code);
+  }
+
+  /** Re-evaluate timers and bots after a connection change that didn't change the game. */
+  private refresh(): void {
+    if (!this.game || this.status !== 'playing') return;
+    this.scheduleTimers();
+    this.driveBots();
+  }
+
   /** Session voluntarily leaves (or is kicked). */
   remove(session: Session, reason: 'left' | 'kicked' = 'left'): void {
     if (this.spectators.delete(session)) {
@@ -212,6 +297,7 @@ export class Room {
     if (seat.id === this.hostId) this.passHost();
     this.touchIdle();
     this.broadcastRoom();
+    this.refresh();
   }
 
   private passHost(): void {
@@ -237,6 +323,7 @@ export class Room {
     }
     if (this.game && !sent) this.sendGame(session, []);
     sendTo(session, { t: 'chatHistory', messages: this.chat });
+    this.refresh();
   }
 
   onDisconnect(session: Session): void {
@@ -246,6 +333,7 @@ export class Room {
     }
     this.touchIdle();
     this.broadcastRoom();
+    this.refresh();
   }
 
   /** Start/stop the idle-deletion timer depending on whether anyone is connected. */
@@ -268,6 +356,7 @@ export class Room {
     if (this.idleHandle) clearTimeout(this.idleHandle);
     this.idleHandle = null;
     this.clearTimers();
+    if (this.status === 'playing') this.status = 'finished';
     for (const m of this.members()) {
       if (m.roomCode === this.code) {
         m.roomCode = null;
@@ -297,7 +386,7 @@ export class Room {
     if (next.maxPlayers < this.seats.length) return `There are already ${this.seats.length} players in the room`;
     this.settings = next;
     // Changing the rules un-readies everyone so nobody starts on settings they didn't see.
-    for (const s of this.seats) s.ready = false;
+    for (const s of this.seats) s.ready = !!s.bot;
     this.broadcastRoom();
     return null;
   }
@@ -358,7 +447,7 @@ export class Room {
         players: this.seats.map((s) => ({ id: s.id, name: s.name, color: s.color })),
       });
       for (const s of this.seats) {
-        if (!s.session?.conn) {
+        if (!s.bot && !s.session?.conn) {
           const r = this.engine.applySystem(state, { type: 'setConnected', player: s.id, connected: false });
           if (r.ok) state = r.state;
         }
@@ -383,9 +472,10 @@ export class Room {
     this.clearTimers();
     this.game = null;
     this.status = 'lobby';
-    this.seats = this.seats.filter((s) => s.session && s.session.roomCode === this.code);
-    for (const s of this.seats) s.ready = false;
-    if (!this.seats.some((s) => s.id === this.hostId) && this.seats[0]) this.hostId = this.seats[0].id;
+    this.seats = this.seats.filter((s) => s.bot || (s.session && s.session.roomCode === this.code));
+    for (const s of this.seats) s.ready = !!s.bot;
+    const firstHuman = this.seats.find((s) => !s.bot);
+    if (!this.seats.some((s) => s.id === this.hostId && !s.bot) && firstHuman) this.hostId = firstHuman.id;
     this.systemChat('Back to the lobby for a rematch');
     this.broadcastRoom();
     return null;
@@ -477,6 +567,7 @@ export class Room {
     }
     this.broadcastGame(all);
     if (statusChanged) this.broadcastRoom();
+    this.driveBots();
   }
 
   /** Rush: roll immediately when every connected player has voted (if the engine didn't already). */
@@ -544,7 +635,7 @@ export class Room {
     return Object.values(g.pendingDiscards ?? {}).some((n) => n > 0) || !!g.rush?.robber;
   }
 
-  /** What the game is waiting on and for how long (null = no main timer). */
+  /** What the game is waiting on and for how long (null = not waiting on anyone). */
   private timerSpec(g: GameState): TimerSpec | null {
     const sec = this.timing.secondMs;
     if (g.phase === 'gameOver') return null;
@@ -559,14 +650,14 @@ export class Room {
       return null;
     }
     const T = g.settings.turnTimer * sec;
-    if (!(T > 0)) return null;
-    const sub = Math.max(this.timing.minSubMs, T / 2);
+    const timed = T > 0;
+    const sub = timed ? Math.max(this.timing.minSubMs, T / 2) : null;
     switch (g.phase) {
       case 'setup':
-        return { group: `setup:${g.setup?.round}:${g.currentPlayer}`, kind: 'sub', ms: T };
+        return { group: `setup:${g.setup?.round}:${g.currentPlayer}`, kind: 'sub', ms: timed ? T : null };
       case 'preRoll':
       case 'main':
-        return { group: `turn:${g.turn}`, kind: 'turn', ms: T };
+        return { group: `turn:${g.turn}`, kind: 'turn', ms: timed ? T : null };
       case 'discard':
         return { group: 'discard', kind: 'sub', ms: sub };
       case 'moveRobber':
@@ -581,10 +672,36 @@ export class Room {
     }
   }
 
+  /** Players the timer is running for (in Rush: only discard owers / the robber mover). */
+  private waitingOn(g: GameState): PlayerId[] {
+    let actors: PlayerId[];
+    try {
+      actors = this.engine.pendingActors(g);
+    } catch (e) {
+      log('error', `room ${this.code}: pendingActors threw`, e);
+      return [];
+    }
+    if (g.settings.mode === 'rush' && g.phase === 'rush') {
+      const owing = Object.entries(g.pendingDiscards ?? {})
+        .filter(([, n]) => n > 0)
+        .map(([p]) => p);
+      if (owing.length) return owing;
+      return g.rush?.robber ? [g.rush.robber.player] : [];
+    }
+    return actors;
+  }
+
+  /** Everyone the game waits on is a disconnected human: auto-play them after the short grace. */
+  private waitingOnOfflineOnly(g: GameState): boolean {
+    const w = this.waitingOn(g);
+    return w.length > 0 && w.every((id) => !this.isBot(id) && g.players.find((p) => p.id === id)?.connected === false);
+  }
+
   private scheduleTimers(): void {
     const g = this.game;
     if (!g || this.status !== 'playing') return this.clearTimers();
     const now = Date.now();
+    const live = this.humanConnected();
 
     // Main timer (turn / setup / discard / robber / ...).
     const spec = this.timerSpec(g);
@@ -593,23 +710,46 @@ export class Room {
       this.epoch++;
       this.lastGroup = group;
     }
-    if (!spec) {
+    const offline = !!spec && live && this.waitingOnOfflineOnly(g);
+    if (!live) {
+      // Nobody to play for: freeze the clock, resume it with the same remaining time later.
+      if (this.main) {
+        const m = this.main;
+        this.frozenMain = {
+          baseKey: m.baseKey,
+          normalRemaining: m.normalDeadline === null ? null : Math.max(0, m.normalDeadline - now),
+        };
+        this.clearMain();
+      }
+    } else if (!spec || (spec.ms === null && !offline)) {
       this.pauseTurn(now);
       this.clearMain();
+      this.frozenMain = null;
     } else {
-      const key = `${spec.group}#${this.epoch}`;
+      const baseKey = `${spec.group}#${this.epoch}`;
+      const key = offline ? `${baseKey}:offline` : baseKey;
       if (!this.main || this.main.key !== key) {
-        if (spec.kind !== 'turn') this.pauseTurn(now);
-        let ms = spec.ms;
-        if (spec.kind === 'turn' && this.turnPause && this.turnPause.turn === g.turn) ms = this.turnPause.remaining;
-        if (spec.kind === 'turn') this.turnPause = null;
+        let normal: number | null;
+        if (this.frozenMain?.baseKey === baseKey) {
+          normal = this.frozenMain.normalRemaining;
+        } else if (this.main?.baseKey === baseKey) {
+          // Same wait, someone went offline / came back: the normal clock keeps running.
+          normal = this.main.normalDeadline === null ? null : Math.max(0, this.main.normalDeadline - now);
+        } else {
+          if (spec.kind !== 'turn') this.pauseTurn(now);
+          normal = spec.ms;
+          if (spec.kind === 'turn' && normal !== null && this.turnPause && this.turnPause.turn === g.turn) normal = this.turnPause.remaining;
+          if (spec.kind === 'turn') this.turnPause = null;
+        }
+        this.frozenMain = null;
+        const ms = offline ? Math.min(normal ?? Infinity, this.timing.offlineGraceMs) : normal!;
         this.clearMain();
         const handle = setTimeout(() => this.safe(() => this.fireMain(key)), ms);
-        this.main = { key, kind: spec.kind, deadline: now + ms, handle };
+        this.main = { key, baseKey, kind: spec.kind, deadline: now + ms, normalDeadline: normal === null ? null : now + normal, handle };
       }
     }
 
-    // Rush dice timer: every rushDiceInterval s, paused while a discard/robber is pending.
+    // Rush dice timer: every rushDiceInterval s, paused while a discard/robber is pending (or nobody plays).
     if (g.settings.mode === 'rush' && g.phase === 'rush' && g.rush) {
       const interval = g.settings.rushDiceInterval * this.timing.secondMs;
       if (!this.dice || this.dice.rolls !== g.rush.rolls) {
@@ -617,7 +757,7 @@ export class Room {
         this.dice = { rolls: g.rush.rolls, remaining: interval, deadline: null, handle: null };
       }
       const d = this.dice;
-      if (this.rushBlocked(g)) {
+      if (this.rushBlocked(g) || !live) {
         if (d.handle) {
           clearTimeout(d.handle);
           d.handle = null;
@@ -632,29 +772,70 @@ export class Room {
       this.clearDice();
     }
 
-    // Rush trade offers expire.
+    // Rush trade offers expire (paused while nobody plays).
     const open = new Set(g.settings.mode === 'rush' ? (g.trades ?? []).map((t) => t.id) : []);
-    for (const [id, h] of this.tradeTimers) {
+    for (const [id, t] of this.tradeTimers) {
       if (!open.has(id)) {
-        clearTimeout(h);
+        if (t.handle) clearTimeout(t.handle);
         this.tradeTimers.delete(id);
       }
     }
     for (const id of open) {
-      if (!this.tradeTimers.has(id)) {
-        this.tradeTimers.set(
-          id,
-          setTimeout(
-            () =>
-              this.safe(() => {
-                this.tradeTimers.delete(id);
-                if (this.game?.trades.some((t) => t.id === id)) this.system({ type: 'expireTrade', offerId: id });
-              }),
-            this.timing.tradeExpiryMs,
-          ),
+      let t = this.tradeTimers.get(id);
+      if (!t) {
+        t = { handle: null, deadline: 0, remaining: this.timing.tradeExpiryMs };
+        this.tradeTimers.set(id, t);
+      }
+      if (!live) {
+        if (t.handle) {
+          clearTimeout(t.handle);
+          t.handle = null;
+          t.remaining = Math.max(0, t.deadline - now);
+        }
+      } else if (!t.handle) {
+        t.deadline = now + t.remaining;
+        t.handle = setTimeout(
+          () =>
+            this.safe(() => {
+              this.tradeTimers.delete(id);
+              if (this.game?.trades.some((o) => o.id === id)) this.system({ type: 'expireTrade', offerId: id });
+            }),
+          t.remaining,
         );
       }
     }
+
+    // Bot offers nobody took are withdrawn after a few seconds.
+    const botOffers = new Set(live ? (g.trades ?? []).filter((t) => this.isBot(t.from)).map((t) => t.id) : []);
+    for (const [id, h] of this.botOfferTimers) {
+      if (!botOffers.has(id)) {
+        clearTimeout(h);
+        this.botOfferTimers.delete(id);
+      }
+    }
+    for (const id of botOffers) if (!this.botOfferTimers.has(id)) this.armBotOfferTimer(id);
+  }
+
+  private armBotOfferTimer(id: string): void {
+    this.botOfferTimers.set(
+      id,
+      setTimeout(
+        () =>
+          this.safe(() => {
+            this.botOfferTimers.delete(id);
+            const g = this.game;
+            const offer = g?.trades.find((o) => o.id === id);
+            if (!g || !offer || this.status !== 'playing') return;
+            // Rush: offers can't be withdrawn while a discard / your own robber move is pending.
+            const locked =
+              g.settings.mode === 'rush' &&
+              (Object.values(g.pendingDiscards ?? {}).some((n) => n > 0) || g.rush?.robber?.player === offer.from);
+            if (locked) this.armBotOfferTimer(id);
+            else this.applyFor(offer.from, { type: 'cancelTrade', offerId: id });
+          }),
+        this.timing.botOfferMs,
+      ),
+    );
   }
 
   private isPending(g: GameState, p: PlayerId): boolean {
@@ -665,8 +846,8 @@ export class Room {
   }
 
   private pauseTurn(now: number): void {
-    if (this.main?.kind === 'turn' && this.game) {
-      this.turnPause = { turn: this.game.turn, remaining: Math.max(0, this.main.deadline - now) };
+    if (this.main?.kind === 'turn' && this.game && this.main.normalDeadline !== null) {
+      this.turnPause = { turn: this.game.turn, remaining: Math.max(0, this.main.normalDeadline - now) };
     }
   }
 
@@ -678,21 +859,7 @@ export class Room {
     if (fired.kind === 'turn') this.turnPause = { turn: state.turn, remaining: 0 };
     const startGroup = this.timerSpec(state)?.group;
     const events: GameEvent[] = [];
-    let actors: PlayerId[];
-    try {
-      actors = this.engine.pendingActors(state);
-      if (state.settings.mode === 'rush' && state.phase === 'rush') {
-        // In rush everyone may act at any time; only the discard owers / robber mover are on the clock.
-        const owing = Object.entries(state.pendingDiscards ?? {})
-          .filter(([, n]) => n > 0)
-          .map(([p]) => p);
-        if (owing.length) actors = owing;
-        else if (state.rush?.robber) actors = [state.rush.robber.player];
-      }
-    } catch (e) {
-      log('error', `room ${this.code}: pendingActors threw`, e);
-      actors = [];
-    }
+    const actors = this.waitingOn(state);
     for (const p of actors) {
       for (let i = 0; i < this.timing.maxAutoSteps; i++) {
         if (this.timerSpec(state)?.group !== startGroup) break;
@@ -738,6 +905,136 @@ export class Room {
     }
   }
 
+  // ── bot driver ────────────────────────────────────────────────────────────
+
+  /** Apply an action for a seat through the normal path (events + broadcast). Returns success. */
+  private applyFor(player: PlayerId, a: Action, auto = false): boolean {
+    const g = this.game;
+    if (!g || this.status !== 'playing') return false;
+    let r;
+    try {
+      r = this.engine.applyAction(g, player, a);
+    } catch (e) {
+      log('error', `room ${this.code}: applyAction (${player} ${a.type}) threw`, e);
+      return false;
+    }
+    if (!r.ok) {
+      log('warn', `room ${this.code}: ${a.type} for ${player} rejected: ${r.error}`);
+      return false;
+    }
+    this.game = r.state;
+    this.afterChange(auto ? [{ type: 'autoAction', player, action: a.type }, ...r.events] : r.events);
+    return true;
+  }
+
+  private botDecide(g: GameState, seat: Seat): Action | null {
+    let rng = this.botRngs.get(seat.id);
+    if (!rng) {
+      rng = this.engine.createBotRng(randomBytes(32).toString('hex'));
+      this.botRngs.set(seat.id, rng);
+    }
+    const view = this.engine.playerView(g, seat.id);
+    return this.engine.botAction(view, seat.bot!, rng);
+  }
+
+  /** The game waits on this bot but it has nothing to do (and no offer of its own pending): use the default. */
+  private botNeedsFallback(g: GameState, id: PlayerId): boolean {
+    if (!this.waitingOn(g).includes(id)) return false;
+    return !g.trades.some((t) => t.from === id);
+  }
+
+  private botTurnKey(g: GameState): string {
+    return g.settings.mode === 'rush' && g.rush ? `r${g.rush.rolls}` : `t${g.turn}`;
+  }
+
+  private botDelay(a: Action | null): number {
+    const [lo, hi] =
+      a?.type === 'discard' ? this.timing.botQuickMs : a?.type === 'respondTrade' ? this.timing.botReplyMs : this.timing.botThinkMs;
+    return lo + Math.random() * Math.max(0, hi - lo);
+  }
+
+  /** Schedule a think timeout for every bot that has something to do. Runs after every change. */
+  private driveBots(): void {
+    const g = this.game;
+    if (!g || this.status !== 'playing' || g.phase === 'gameOver' || !this.humanConnected()) {
+      this.clearBotTimers();
+      return;
+    }
+    for (const seat of this.seats) {
+      if (!seat.bot || this.botTimers.has(seat.id) || !g.players.some((p) => p.id === seat.id)) continue;
+      if (this.botStuck.get(seat.id) === g) continue;
+      let a: Action | null;
+      try {
+        a = this.botDecide(g, seat);
+      } catch (e) {
+        log('error', `room ${this.code}: botAction threw for ${seat.id}`, e);
+        a = null;
+      }
+      if (!a && !this.botNeedsFallback(g, seat.id)) continue;
+      const handle = setTimeout(() => this.safe(() => this.botFire(seat.id)), this.botDelay(a));
+      this.botTimers.set(seat.id, { handle, state: g, action: a });
+    }
+  }
+
+  private botFire(id: PlayerId): void {
+    const t = this.botTimers.get(id);
+    this.botTimers.delete(id);
+    const g = this.game;
+    const seat = this.seats.find((s) => s.id === id);
+    if (!t || !g || !seat?.bot || this.status !== 'playing' || !this.humanConnected()) return;
+    let a: Action | null = t.action;
+    if (t.state !== g) {
+      // The game moved on while we were thinking: decide again on the current state.
+      try {
+        a = this.botDecide(g, seat);
+      } catch (e) {
+        log('error', `room ${this.code}: botAction threw for ${id}`, e);
+        a = null;
+      }
+    }
+    const key = this.botTurnKey(g);
+    const c = this.botCounts.get(id);
+    const n = c && c.key === key ? c.n : 0;
+    if (a && n >= this.timing.maxBotActions) {
+      log('warn', `room ${this.code}: bot ${id} hit the action cap`);
+      a = null;
+    }
+    if (!a) {
+      if (this.botNeedsFallback(g, id) || (n >= this.timing.maxBotActions && this.waitingOn(g).includes(id))) this.botFallback(id);
+      else this.driveBots();
+      return;
+    }
+    this.botCounts.set(id, { key, n: n + 1 });
+    if (!this.applyFor(id, a)) {
+      this.botFallback(id);
+    }
+  }
+
+  /** A bot couldn't decide or was refused: withdraw its offers and play the timeout default so it never stalls. */
+  private botFallback(id: PlayerId): void {
+    const g0 = this.game;
+    if (!g0 || this.status !== 'playing') return;
+    for (const o of g0.trades.filter((t) => t.from === id)) this.applyFor(id, { type: 'cancelTrade', offerId: o.id });
+    const g = this.game!;
+    let a: Action | null = null;
+    try {
+      a = this.engine.autoAction(g, id);
+    } catch (e) {
+      log('error', `room ${this.code}: autoAction threw`, e);
+    }
+    const cur = g.players[g.currentPlayer]?.id;
+    if (!a && ((g.phase === 'main' && cur === id) || (g.phase === 'specialBuild' && g.specialBuilder === id))) a = { type: 'endTurn' };
+    if (a && this.applyFor(id, a, true)) return;
+    // Nothing worked: don't retry until the game changes (timers still cover it).
+    this.botStuck.set(id, this.game!);
+    this.driveBots();
+  }
+
+  private clearBotTimers(): void {
+    for (const t of this.botTimers.values()) clearTimeout(t.handle);
+    this.botTimers.clear();
+  }
+
   private safe(fn: () => void): void {
     try {
       fn();
@@ -761,12 +1058,18 @@ export class Room {
     this.lastGroup = '';
     this.epoch = 0;
     this.turnPause = null;
+    this.frozenMain = null;
+    this.botCounts.clear();
+    this.botStuck.clear();
   }
 
   clearTimers(): void {
     this.clearMain();
     this.clearDice();
-    for (const h of this.tradeTimers.values()) clearTimeout(h);
+    for (const t of this.tradeTimers.values()) if (t.handle) clearTimeout(t.handle);
     this.tradeTimers.clear();
+    for (const h of this.botOfferTimers.values()) clearTimeout(h);
+    this.botOfferTimers.clear();
+    this.clearBotTimers();
   }
 }

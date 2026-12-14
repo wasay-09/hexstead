@@ -13,6 +13,9 @@ import { LobbyView } from '../screens/Room';
 import { IslandArt, ThemeToggle } from '../screens/Home';
 import type { GameSettings } from '../game/types';
 import '../styles/screens.css';
+import { SoundButton } from '../ui/SoundControl';
+import { sound } from '../sound/sound';
+import { SOUND_CATALOG } from '../sound/synth';
 
 function Gallery() {
   const [seg, setSeg] = useState<'a' | 'b' | 'c'>('a');
@@ -28,6 +31,7 @@ function Gallery() {
         <Link className="btn btn--ghost btn--sm" to="/">
           Home
         </Link>
+        <SoundButton />
         <ThemeToggle />
       </header>
       <main className="design__main">
@@ -138,9 +142,24 @@ function Gallery() {
           <div className="design__row" style={{ perspective: 600 }}>
             <Die value={roll.d[0]} rollId={roll.id || null} size={48} />
             <Die value={roll.d[1]} rollId={roll.id || null} delay={70} size={48} />
-            <button className="btn btn--primary" onClick={() => setRoll({ id: roll.id + 1, d: [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)] })}>
+            <button className="btn btn--primary" onClick={() => {
+                sound.play('dice');
+                setRoll({ id: roll.id + 1, d: [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)] });
+              }}>
               Roll
             </button>
+          </div>
+        </section>
+        <section className="design__sec">
+          <h2 className="display">Sounds</h2>
+          <p className="muted">Synthesised live with Web Audio (no files). Click to hear each one; the speaker button above sets volume.</p>
+          <div className="sound-grid">
+            {SOUND_CATALOG.map((s, i) => (
+              <button key={i} type="button" className="btn btn--sm" data-sound={s.id} onClick={() => sound.play(s.id, s.opts)}>
+                {s.label}
+                <span className="sound-grid__when">{s.when}</span>
+              </button>
+            ))}
           </div>
         </section>
         <section className="design__sec">
@@ -182,6 +201,8 @@ function DemoGame() {
     return new MockSource(v);
   }, [players, mode, phase, dialog, over]);
   const demos = useMemo(() => demoBatches(source.view), [source]);
+  // e2e hook, like window.__sandbox: lets scripts replay batches and check the sounds they trigger
+  (window as unknown as { __mock?: MockSource }).__mock = source;
   const [open, setOpen] = useState(!q.has('clean'));
   return (
     <>

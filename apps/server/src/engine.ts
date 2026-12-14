@@ -2,6 +2,7 @@
 // `Engine` interface so tests can inject a fake.
 import type {
   Action,
+  BotLevel,
   ActionResult,
   GameEvent,
   GameMode,
@@ -31,7 +32,14 @@ export interface Engine {
   pendingActors(state: GameState): PlayerId[];
   playerView(state: GameState, viewer: PlayerId | null): GameView;
   redactEvent(event: GameEvent, viewer: PlayerId | null): GameEvent;
+  /** One bot decision from the bot's own redacted view (null = nothing to do now). */
+  botAction(view: GameView, level: BotLevel, rng: BotRng): Action | null;
+  /** A fresh RNG for a bot (seeded with server entropy). */
+  createBotRng(seed: string): BotRng;
 }
+
+/** Opaque per-bot RNG state (the engine's `Rng`). */
+export type BotRng = { rng: number[] };
 
 type AnyFn = (...args: any[]) => any;
 
@@ -50,6 +58,8 @@ export function adaptEngine(mod: Record<string, unknown>): Engine {
     'pendingActors',
     'playerView',
     'redactEvent',
+    'botAction',
+    'seedFrom',
   ];
   const missing = need.filter((k) => typeof mod[k] !== 'function');
   if (missing.length) throw new Error(`engine is missing exports: ${missing.join(', ')}`);
@@ -74,6 +84,8 @@ export function adaptEngine(mod: Record<string, unknown>): Engine {
     pendingActors: (s) => f('pendingActors')(s) ?? [],
     playerView: (s, v) => f('playerView')(s, v),
     redactEvent: (e, v) => f('redactEvent')(e, v),
+    botAction: (view, level, rng) => f('botAction')(view, level, rng) ?? null,
+    createBotRng: (seed) => ({ rng: f('seedFrom')(seed) }),
   };
 }
 

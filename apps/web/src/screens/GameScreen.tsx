@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowLeft, MessageSquare, Hammer } from 'lucide-react';
-import type { Action, DevCard, GameView, TradeOffer } from '../game/types';
+import type { Action, DevCard, GameView, Resource } from '../game/types';
 import { Board, type TargetSet } from '../board/Board';
 import { FxOverlay, DiceTray } from '../anim/Overlay';
 import { useDirectedView, useLayout, useSource, type GameSource } from '../game/source';
@@ -14,18 +14,22 @@ import {
   robberCandidates,
   whatCanIDo,
   playerById,
+  tradeRatios,
 } from '../game/engine';
 import { statusLine } from '../game/status';
 import { PlayersPanel } from '../game-ui/Players';
 import { Hand } from '../game-ui/Hand';
 import { ActionBar, type BuildMode } from '../game-ui/ActionBar';
-import { Offers, TradeComposer, hasVisibleOffers, type ComposerSeed } from '../game-ui/Trade';
+import { OfferBadge, TradeLayer, myOfferStatus, useTradeDraft } from '../game-ui/Trade';
+import type { HandPick } from '../game-ui/Hand';
 import { DiscardDialog, MonopolyDialog, PlentyDialog, StealDialog } from '../game-ui/Dialogs';
 import { BankPanel, ChatBox, DiscardLock, LogChat, LogList, RushHud, useUnread } from '../game-ui/Panels';
 import { GameOver } from '../game-ui/GameOver';
 import { Dialog, Segmented, Sheet } from '../ui/controls';
 import { LogoMark } from '../ui/art';
 import { anchors } from '../anim/fx';
+import { SoundButton } from '../ui/SoundControl';
+import { useGameSounds } from '../sound/useGameSounds';
 import type { AutoLogEntry } from '../anim/director';
 import '../styles/game.css';
 
@@ -88,7 +92,8 @@ function GameInner({
   }, [shown.dice, shown.log]);
 
   const [mode, setMode] = useState<BuildMode>(null);
-  const [composer, setComposer] = useState<ComposerSeed | null>(null);
+  const trade = useTradeDraft(truth);
+  const composer = trade.draft;
   const [plenty, setPlenty] = useState(false);
   const [mono, setMono] = useState(false);
   const [sheet, setSheet] = useState<null | 'log' | 'chat'>(null);
@@ -106,8 +111,17 @@ function GameInner({
 
   // close the trade composer when trading becomes impossible
   useEffect(() => {
-    if (composer && !composer.counterTo && !(can.canBankTrade || can.canOfferTrade)) setComposer(null);
-  }, [composer, can]);
+    if (!composer) return;
+    if (composer.counterTo ? !truth.trades.some((t) => t.id === composer.counterTo) : !(can.canBankTrade || can.canOfferTrade)) trade.close();
+    else if (composer.tab === 'bank' && !can.canBankTrade && can.canOfferTrade) trade.setTab('players');
+    else if (composer.tab === 'players' && !composer.counterTo && !can.canOfferTrade && can.canBankTrade) trade.setTab('bank');
+  }, [composer, can, truth.trades, trade]);
+
+  // building and trading don't share the bottom of the board
+  useEffect(() => {
+    if (mode && composer) trade.close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
 
   // Prompts that react to what just happened (bandit targets, setup spots, discard/steal dialogs,
   // status line) follow the *shown* view, so a seven isn't given away while the dice still tumble.
@@ -159,8 +173,34 @@ function GameInner({
     [act],
   );
 
-  const onCounter = useCallback((o: TradeOffer) => setComposer({ tab: 'players', give: { ...o.get }, get: { ...o.give }, counterTo: o.id, to: [o.from] }), []);
-  const openTrade = useCallback(() => setComposer({ tab: can.canOfferTrade && !can.canBankTrade ? 'players' : 'bank' }), [can]);
+  const canTrade = can.canBankTrade || can.canOfferTrade;
+  const openTrade = useCallback(() => {
+    if (composer && !composer.counterTo) return trade.close();
+    setMode(null);
+    trade.open({ tab: !can.canBankTrade ? 'players' : !can.canOfferTrade ? 'bank' : undefined });
+  }, [can, composer, trade]);
+  const ratios = useMemo(() => (me ? tradeRatios(truth, me) : null), [truth, me]);
+  const handPick: HandPick | undefined = useMemo(() => {
+    const h = truth.hand?.resources;
+    if (!h || !ratios || !(composer || canTrade)) return undefined;
+    const bank = composer ? composer.tab === 'bank' : !can.canOfferTrade;
+    return {
+      counts: composer ? composer.give : null,
+      verb: bank ? 'Give to the bank' : 'Offer',
+      can: (r: Resource) => h[r] - (composer?.give[r] ?? 0) >= (bank ? ratios[r] : 1),
+      onPick: (r: Resource) => {
+        setMode(null);
+        if (!composer) trade.open({ tab: bank ? 'bank' : 'players' });
+        trade.giveMore(r);
+      },
+    };
+  }, [truth.hand, ratios, composer, canTrade, can.canOfferTrade, trade]);
+  const badges = useMemo(() => {
+    const st = myOfferStatus(truth);
+    const out: Record<string, React.ReactNode> = {};
+    for (const [pid, s] of Object.entries(st)) out[pid] = <OfferBadge s={s} />;
+    return out;
+  }, [truth]);
 
   const owed = me ? shown.pendingDiscards[me] ?? 0 : 0;
   const stealCandidates = useMemo(() => {
@@ -170,27 +210,16 @@ function GameInner({
     return null;
   }, [shown, me, shownCur, rush]);
 
+  useGameSounds(truth, chat);
   const status = statusLine(shown);
   const unread = useUnread(chat, wide || sheet === 'chat');
-  const offersVisible = hasVisibleOffers(truth);
   const showOver = truth.phase === 'gameOver' && shown.phase === 'gameOver';
   const sbActive = truth.phase === 'specialBuild';
 
   const modeLabel = forced?.label ?? (mode === 'road' ? 'Build road' : mode === 'settlement' ? 'Build settlement' : mode === 'city' ? 'Upgrade to city' : undefined);
   const boardInsets = useMemo(() => ({ top: wide ? 56 : 52, bottom: 8 }), [wide]);
 
-  const composerUi = composer && truth.hand && (
-    <TradeComposer
-      key={`${composer.tab}${composer.counterTo ?? ''}`}
-      view={truth}
-      seed={composer}
-      act={act}
-      busy={pending.has('bankTrade') || pending.has('offerTrade')}
-      onDone={() => setComposer(null)}
-    />
-  );
-
-  const hand = <Hand view={shown.hand ? { ...truth, hand: shown.hand } : truth} onPlay={onPlay} compact={!wide} />;
+  const hand = <Hand view={shown.hand ? { ...truth, hand: shown.hand } : truth} onPlay={onPlay} compact={!wide} pick={handPick} />;
   const actionBar = me ? (
     <ActionBar view={truth} can={can} mode={forced ? null : mode} setMode={setMode} act={act} pending={pending} onTrade={openTrade} myColor={myColor} compact={!wide} />
   ) : (
@@ -208,6 +237,7 @@ function GameInner({
         <span className="game__mode chip">{rush ? 'Rush' : 'Classic'} · {truth.settings.victoryPoints} pts</span>
         <span style={{ flex: 1 }} />
         {extraTop}
+        <SoundButton />
         {!wide && (
           <button type="button" className="btn btn--ghost btn--sm game__logbtn" onClick={() => setSheet('log')} aria-label={`Log and chat${unread ? `, ${unread} unread` : ''}`}>
             <MessageSquare size={18} />
@@ -218,12 +248,12 @@ function GameInner({
 
       {wide ? (
         <aside className="game__left">
-          <PlayersPanel view={shown} />
+          <PlayersPanel view={shown} badges={badges} />
           <BankPanel view={shown} />
         </aside>
       ) : (
         <div className="game__strip">
-          <PlayersPanel view={shown} compact />
+          <PlayersPanel view={shown} compact badges={badges} />
         </div>
       )}
 
@@ -266,16 +296,21 @@ function GameInner({
             </div>
           )}
         </Board>
+        <TradeLayer
+          view={truth}
+          shown={shown}
+          act={act}
+          draft={trade}
+          busy={pending.has('bankTrade') || pending.has('offerTrade')}
+          pendingConfirm={pending.has('confirmTrade')}
+          canBank={can.canBankTrade}
+          canOffer={can.canOfferTrade}
+          compact={!wide}
+        />
       </main>
 
       {wide && (
         <aside className="game__right">
-          {offersVisible && (
-            <section className="panel panel--offers">
-              <h2 className="panel__h">Trades</h2>
-              <Offers view={truth} act={act} onCounter={onCounter} />
-            </section>
-          )}
           <section className="panel panel--logchat">
             <LogChat view={truth} extra={autoLog} chat={chat} send={(t) => source.chat(t)} unread={unread} />
           </section>
@@ -283,11 +318,6 @@ function GameInner({
       )}
 
       <section className="game__dock">
-        {!wide && offersVisible && (
-          <div className="dock__offers">
-            <Offers view={truth} act={act} onCounter={onCounter} />
-          </div>
-        )}
         <div className="dock__hand">{hand}</div>
         <div className="dock__actions">
           {actionBar}
@@ -300,15 +330,6 @@ function GameInner({
       {stealCandidates && stealCandidates.length > 0 && <StealDialog view={shown} candidates={stealCandidates} act={act} busy={pending.has('steal')} />}
       <PlentyDialog view={truth} open={plenty} onClose={() => setPlenty(false)} act={act} />
       <MonopolyDialog open={mono} onClose={() => setMono(false)} act={act} />
-      {wide ? (
-        <Dialog open={!!composer} onClose={() => setComposer(null)} title={composer?.counterTo ? 'Counter-offer' : 'Trade'}>
-          {composerUi}
-        </Dialog>
-      ) : (
-        <Sheet open={!!composer} onClose={() => setComposer(null)} title={composer?.counterTo ? 'Counter-offer' : 'Trade'}>
-          {composerUi}
-        </Sheet>
-      )}
       {!wide && (
         <Sheet open={sheet !== null} onClose={() => setSheet(null)} title="Table talk">
           <Segmented

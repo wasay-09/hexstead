@@ -1,0 +1,735 @@
+/* ── Trading: bench, offer cards, activity, hand picking ─────────────── */
+
+/* The layer floats over the bottom of the board, right above the hand. It never resizes the board. */
+.tlayer {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 24px));
+  max-height: calc(100% - 64px);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  pointer-events: none;
+  padding-top: 10px; /* room for chip badges that poke out */
+}
+.tlayer > * {
+  pointer-events: auto;
+}
+.tlayer--compact {
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  width: auto;
+  transform: none;
+  max-height: calc(100% - 12px);
+}
+.tlayer:empty,
+.tlines:empty,
+.tcards:empty {
+  display: none;
+}
+
+/* activity ticker + receipts */
+.tlines {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.tline {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 4px 6px 4px 12px;
+  border-radius: var(--r-pill);
+  background: var(--table-glass);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.tline > span {
+  display: inline;
+  line-height: 1.7;
+  padding-right: 6px;
+}
+.tline .toks {
+  margin: 0 2px;
+  flex-wrap: nowrap;
+}
+.tline > span {
+  white-space: nowrap;
+}
+.tlayer--compact .tline > span {
+  white-space: normal;
+}
+.tline > svg {
+  flex: none;
+}
+.tline__btn {
+  min-height: 30px;
+  padding: 0 10px;
+  color: var(--accent-text);
+}
+.treceipt {
+  background: var(--success-soft);
+  border-color: color-mix(in oklab, var(--success) 45%, transparent);
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 700;
+  padding: 6px 14px;
+}
+.treceipt__ico {
+  color: var(--success);
+}
+
+/* tokens: a resource icon with an explicit count */
+.toks {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  vertical-align: middle;
+}
+.tok {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-weight: 800;
+  line-height: 1;
+}
+.tok b {
+  font-weight: 800;
+}
+.tok.is-short {
+  color: var(--danger);
+  padding: 1px 4px 1px 1px;
+  border-radius: 7px;
+  box-shadow: 0 0 0 2px var(--danger);
+}
+.tag {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+/* offer cards */
+.tcards {
+  display: grid;
+  gap: 8px;
+}
+.tcard {
+  --pc: var(--accent);
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-left: 5px solid var(--pc);
+  box-shadow: var(--shadow-pop);
+}
+.tcard--in {
+  animation: tcard-call 1.6s var(--ease-out) 1;
+}
+@keyframes tcard-call {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--pc) 70%, transparent), var(--shadow-pop);
+  }
+  35% {
+    box-shadow: 0 0 0 7px color-mix(in oklab, var(--pc) 0%, transparent), var(--shadow-pop);
+  }
+  100% {
+    box-shadow: var(--shadow-pop);
+  }
+}
+.tcard--in.is-accepted {
+  border-left-color: var(--success);
+}
+.tcard__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-height: 30px;
+}
+.tcard__who {
+  font-weight: 800;
+  font-size: var(--fs-md);
+}
+.tcard__verb {
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.tcard__deal {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: var(--fs-md);
+}
+.tcard__for {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  font-weight: 700;
+}
+.tcard__withdraw {
+  margin-left: auto;
+  min-height: 36px;
+}
+.tcard__note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.tcard__warn {
+  margin-top: -4px;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: var(--danger);
+}
+.tcard__btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tcard__accept,
+.tcard__decline {
+  flex: 1 1 0;
+  min-height: 46px;
+}
+.tcard__counter {
+  flex: none;
+  min-height: 46px;
+}
+.tcard__waiting {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: var(--success);
+}
+.tcard__expiry {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 4px;
+  background: color-mix(in oklab, var(--text) 8%, transparent);
+}
+.tcard__expiry > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  animation-name: tcard-expiry;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+@keyframes tcard-expiry {
+  0% {
+    transform: scaleX(1);
+  }
+  70% {
+    background: var(--accent);
+  }
+  100% {
+    transform: scaleX(0);
+    background: var(--danger);
+  }
+}
+
+/* what you get ⇄ what you give */
+.tdeal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 8px;
+}
+.tdeal__side {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  font-size: var(--fs-lg);
+}
+.tdeal__side--get {
+  background: color-mix(in oklab, var(--success-soft) 70%, var(--surface-2));
+}
+.tdeal__arrow {
+  align-self: center;
+  color: var(--text-muted);
+}
+
+/* per-player responses on my offer */
+.tresp {
+  display: grid;
+  gap: 6px;
+}
+.tresp__row {
+  display: grid;
+  gap: 6px;
+  padding: 5px 6px 5px 8px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  transition: background-color var(--t-base);
+}
+.tresp__row--accepted {
+  background: var(--success-soft);
+}
+.tresp__main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+}
+.tresp__name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tresp__row--declined .tresp__name {
+  color: var(--text-muted);
+}
+.tresp__go {
+  min-height: 38px;
+}
+.tresp__counter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  border: 1px dashed var(--border-strong);
+}
+.tresp__ctext {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tresp__cbtns {
+  display: inline-flex;
+  gap: 6px;
+}
+.tresp__cbtns .btn {
+  min-height: 38px;
+}
+
+/* status pills + badges */
+.spill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-xs);
+  font-weight: 800;
+  white-space: nowrap;
+  flex: none;
+}
+.spill--yes {
+  background: var(--success);
+  color: var(--raised);
+}
+.spill--no {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.spill--wait {
+  background: color-mix(in oklab, var(--text) 8%, transparent);
+  color: var(--text-muted);
+}
+.spill--counter {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.dots {
+  display: inline-flex;
+  gap: 2px;
+}
+.dots b {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: dots 1.2s ease-in-out infinite;
+}
+.dots b:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.dots b:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes dots {
+  0%,
+  60%,
+  100% {
+    opacity: 0.3;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+.obadge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  z-index: 3;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 0 2px var(--surface);
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+.obadge .dots b {
+  width: 3px;
+  height: 3px;
+}
+.obadge--accepted {
+  background: var(--success);
+  color: var(--raised);
+}
+.obadge--declined {
+  background: var(--danger);
+  color: var(--raised);
+}
+.obadge--countered {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* the bench (composer) */
+.bench {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  border-radius: var(--r-lg);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-pop);
+  outline: none;
+}
+.bench__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bench__head .seg {
+  flex: 1;
+}
+.bench__title {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-md);
+  font-weight: 800;
+}
+.bench__close.btn--icon.btn--sm {
+  width: 38px;
+  min-height: 38px;
+  flex: none;
+}
+.bench__orig {
+  margin-top: -2px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.7;
+}
+.bench__row {
+  display: grid;
+  gap: 8px;
+}
+.bench__label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  font-weight: 800;
+}
+.bench__hint {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-faint);
+}
+.rchips {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.rchip {
+  position: relative;
+}
+.rchip__add {
+  width: 100%;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-height: 58px;
+  padding: 7px 2px 5px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 2px 0 var(--border-strong);
+  transition: transform var(--t-fast), box-shadow var(--t-fast), opacity var(--t-base), background-color var(--t-base);
+}
+.rchip__add:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: none;
+}
+.rchip__add:disabled {
+  opacity: 0.35;
+}
+.rchip.is-on .rchip__add:disabled {
+  opacity: 1;
+}
+.rchip.is-on .rchip__add {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 2px 0 var(--accent-lip);
+}
+.rchip__sub {
+  min-height: 14px;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 800;
+  color: var(--text-muted);
+}
+.rchip__n {
+  position: absolute;
+  top: -8px;
+  right: -5px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  background: var(--ink-btn);
+  color: var(--on-ink-btn);
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 0 0 2px var(--raised);
+  pointer-events: none;
+}
+.rchip__minus {
+  position: absolute;
+  top: -9px;
+  left: -7px;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: 0 0 0 1.5px var(--border-strong), 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+.rchip__minus::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.rate {
+  font-weight: 900;
+}
+.rate--2 {
+  color: var(--success);
+}
+.rate--3 {
+  color: var(--accent-text);
+}
+.bench__to {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bench__tolabel {
+  font-size: var(--fs-sm);
+  font-weight: 800;
+  margin-right: 2px;
+}
+.tochip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 10px 0 6px;
+  border-radius: var(--r-pill);
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 700;
+  font-size: var(--fs-sm);
+  opacity: 0.6;
+}
+.tochip.is-on {
+  border-color: var(--pc);
+  opacity: 1;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--pc) 22%, transparent);
+}
+.bench__send {
+  min-height: 52px;
+  white-space: normal;
+}
+.bench__sendtxt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.bench__sendsum {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-sm);
+  opacity: 0.85;
+}
+
+/* phones */
+.tlayer--compact .bench {
+  padding: 10px 10px 12px;
+  gap: 8px;
+}
+.tlayer--compact .rchips {
+  gap: 7px;
+}
+.tlayer--compact .rchip__add {
+  min-height: 54px;
+}
+.tlayer--compact .tcard {
+  padding: 10px 12px;
+  gap: 8px;
+}
+.tlayer--compact .tdeal__side {
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: var(--fs-md);
+}
+.tlayer--compact .tcard__btns {
+  flex-wrap: nowrap;
+}
+.tlayer--compact .tcard__btns .btn {
+  padding: 0 12px;
+  min-height: 44px;
+}
+.tlayer--compact .tcard__counter {
+  flex: 1 1 0;
+}
+.tlayer--compact .tlines {
+  align-items: stretch;
+}
+.tlayer--compact .tline {
+  border-radius: var(--r-md);
+}
+
+/* hand cards as trade pickers */
+.hcard__btn {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.hcard__btn:disabled {
+  cursor: default;
+}
+.hcard.is-pickable .hcard__art {
+  transition: transform var(--t-base) var(--ease-spring);
+}
+@media (hover: hover) {
+  .hcard.is-pickable .hcard__btn:hover:not(:disabled) .hcard__art {
+    transform: translateY(-4px);
+  }
+}
+.hcard__btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.hcard.is-used .hcard__art {
+  transform: translateY(-6px);
+}
+.hcard.is-used .hcard__art::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  z-index: 2;
+  border-radius: 10px;
+  border: 2.5px solid var(--accent);
+  pointer-events: none;
+}
+.hcard__used {
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  z-index: 3;
+  transform: translateX(-50%);
+  height: 18px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11px;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tcard--in,
+  .dots b {
+    animation: none;
+  }
+}

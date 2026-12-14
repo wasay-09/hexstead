@@ -16,6 +16,10 @@ export type PlayerColor = 'red' | 'blue' | 'orange' | 'white' | 'green' | 'purpl
 export const PLAYER_COLORS: PlayerColor[] = ['red', 'blue', 'orange', 'white', 'green', 'purple'];
 
 export type PlayerId = string; // stable per seat, e.g. "p0"
+
+/** Computer player strength (see bot.ts). */
+export const BOT_LEVELS = ['easy', 'medium', 'hard'] as const;
+export type BotLevel = (typeof BOT_LEVELS)[number];
 export type TileId = number;
 export type VertexId = number;
 export type EdgeId = number;

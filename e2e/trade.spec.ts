@@ -36,6 +36,7 @@ async function compose(p: P, give: string, get: string) {
   const dlg = p.page.getByRole('dialog', { name: 'Trade' });
   await expect(dlg).toBeVisible();
   await dlg.getByRole('radiogroup', { name: 'Trade with' }).getByRole('radio', { name: /Players/ }).click();
+  await expect(dlg.getByRole('radiogroup', { name: 'Trade with' }).getByRole('radio', { name: /Players/ })).toHaveAttribute('aria-checked', 'true');
   await dlg.getByRole('group', { name: 'Offer' }).getByRole('button', { name: new RegExp(`^Offer: ${LABEL[give]}`) }).click();
   await dlg.getByRole('group', { name: 'Ask for' }).getByRole('button', { name: new RegExp(`^Ask for: ${LABEL[get]}`) }).click();
   return dlg;
@@ -55,7 +56,7 @@ test('F06: offer → decline; offer → counter → accept counter; offer → ac
   let [a, b] = pickPair(v.hand.resources, (await view(guest)).hand.resources)!;
   let dlg = await compose(host, a, b);
   await shot(host, 'trade-composer-1440');
-  await dlg.getByRole('button', { name: 'Send offer' }).click();
+  await dlg.getByRole('button', { name: 'Offer to Bo' }).click();
   await expect(dlg).toBeHidden();
   const offers = guest.page.getByRole('list', { name: 'Trade offers' });
   const card = offers.getByRole('listitem').filter({ hasText: 'Ada' });
@@ -73,7 +74,7 @@ test('F06: offer → decline; offer → counter → accept counter; offer → ac
   [a, b] = pickPair(v.hand.resources, g0)!;
   const h0 = v.hand.resources;
   dlg = await compose(host, a, b);
-  await dlg.getByRole('button', { name: 'Send offer' }).click();
+  await dlg.getByRole('button', { name: 'Offer to Bo' }).click();
   await expect(card).toBeVisible();
   await card.getByRole('button', { name: 'Counter' }).click();
   const sheet = guest.page.getByRole('dialog', { name: 'Counter-offer' });
@@ -83,10 +84,12 @@ test('F06: offer → decline; offer → counter → accept counter; offer → ac
   await shot(guest, 'trade-counter-sheet-390');
   await sheet.getByRole('button', { name: 'Send counter-offer' }).click();
   await expect(sheet).toBeHidden();
-  const counter = host.page.getByRole('list', { name: 'Trade offers' }).getByRole('listitem').filter({ hasText: 'Bo counters' });
+  // the counter shows up inside the host's own offer card, on Bo's row
+  const counter = host.page.getByRole('list', { name: 'Trade offers' }).getByLabel('Counter-offer from Bo');
   await expect(counter).toBeVisible();
+  await expect(host.page.getByRole('list', { name: 'Trade offers' }).getByRole('listitem').filter({ hasText: 'Your offer' }).getByText('Countered')).toBeVisible();
   await shot(host, 'trade-counter-received-1440');
-  await counter.getByRole('button', { name: 'Accept' }).click();
+  await counter.getByRole('button', { name: 'Accept counter' }).click();
   await expect(counter).toBeHidden();
   await expect.poll(async () => (await view(host)).hand.resources[b]).toBe(h0[b] + 1);
   let h1 = (await view(host)).hand.resources;
@@ -108,14 +111,15 @@ test('F06: offer → decline; offer → counter → accept counter; offer → ac
   test.skip(!pair, 'no tradable pair left after the counter');
   [a, b] = pair as [string, string];
   dlg = await compose(host, a, b);
-  await dlg.getByRole('button', { name: 'Send offer' }).click();
+  await dlg.getByRole('button', { name: 'Offer to Bo' }).click();
   await expect(card).toBeVisible();
   await card.getByRole('button', { name: 'Accept' }).click();
-  await expect(card.getByText(/Waiting for Ada/)).toBeVisible();
+  await expect(card.getByText(/You accepted\. Ada picks/)).toBeVisible();
   const resp = host.page.getByRole('list', { name: 'Trade offers' }).getByRole('listitem').filter({ hasText: 'Your offer' });
-  await expect(resp.getByLabel('accepted')).toBeVisible();
+  await expect(resp.getByText('Accepted', { exact: true })).toBeVisible();
+  await expect(host.page.getByRole('list', { name: 'Players' }).getByLabel('accepted your offer')).toBeVisible();
   await shot(host, 'trade-accepted-1440');
-  await resp.getByRole('button', { name: 'Trade', exact: true }).click();
+  await resp.getByRole('button', { name: 'Trade with Bo' }).click();
   await expect(resp).toBeHidden();
   await expect.poll(async () => (await view(guest)).hand.resources[a]).toBe(g1[a] + 1);
   expect((await view(host)).hand.resources[b]).toBe(h1[b] + 1);
@@ -138,14 +142,108 @@ test('F06: offer → decline; offer → counter → accept counter; offer → ac
   const get = RES.find((r) => r !== give && v.bank[r] > 0)!;
   await host.page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'Trade' }).click();
   dlg = host.page.getByRole('dialog', { name: 'Trade' });
+  await dlg.getByRole('radiogroup', { name: 'Trade with' }).getByRole('radio', { name: /Bank/ }).click();
   await expect(dlg.getByRole('radiogroup', { name: 'Trade with' }).getByRole('radio', { name: /Bank/ })).toHaveAttribute('aria-checked', 'true');
+  // the best ratio is printed on every give chip, and chips you can't pay for are disabled
+  for (const r of RES) {
+    const chip = dlg.getByRole('group', { name: 'Give to the bank' }).getByRole('button', { name: new RegExp(`^Give to the bank: ${LABEL[r]}`) });
+    await expect(chip).toContainText(`${ratios[r]}:1`);
+    if (v.hand.resources[r] < ratios[r]) await expect(chip).toBeDisabled();
+  }
   await dlg.getByRole('group', { name: 'Give to the bank' }).getByRole('button', { name: new RegExp(`^Give to the bank: ${LABEL[give]}`) }).click();
   await dlg.getByRole('group', { name: 'Take from the bank' }).getByRole('button', { name: new RegExp(`^Take from the bank: ${LABEL[get]}`) }).click();
   await shot(host, 'trade-bank-1440');
   await dlg.getByRole('button', { name: 'Trade with the bank' }).click();
   await expect.poll(async () => (await view(host)).hand.resources[give]).toBe(v.hand.resources[give] - ratios[give]);
+  await expect(host.page.getByRole('list', { name: 'Trade activity' }).getByText(/Bank trade/)).toBeVisible();
   expect((await view(host)).hand.resources[get]).toBe(v.hand.resources[get] + 1);
   expect((await view(guest)).bank[give]).toBe(v.bank[give] + ratios[give]);
+
+  for (const p of all) {
+    expect.soft(leaks(p), `${p.name} leaks`).toEqual([]);
+    expect.soft(p.errors, `${p.name} console errors`).toEqual([]);
+  }
+  await closeAll(all);
+});
+
+/** Like playUntil, but checks every seat's view (index 0 = `who`). */
+async function playUntilAll(all: P[], who: P, ok: (vs: any[]) => boolean, timeout = 200000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const v = await view(who);
+    if (v && v.phase === 'main' && v.players[v.currentPlayer].id === v.me && !Object.keys(v.pendingDiscards).length) {
+      const vs = await Promise.all(all.map(view));
+      if (vs.every(Boolean) && ok(vs)) return;
+      await act(who, { type: 'endTurn' });
+      await who.page.waitForTimeout(250);
+      continue;
+    }
+    for (const p of all) await botStep(p, p === who ? { build: false, trade: false, noEnd: true } : { build: false, trade: false });
+    await who.page.waitForTimeout(100);
+  }
+  throw new Error('trade preconditions never met');
+}
+
+test('F06b: offer to everyone — live statuses, two acceptors, the offerer picks the second one', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const { all } = await setupTable(browser, ['Ada', 'Bo', 'Cy', 'Di'], { mobile: [false, false, true, false], configure: async (h) => seg(h, 'Turn timer', 'Off') });
+  const [ada, bo, cy, di] = all;
+  let a = '';
+  let b = '';
+  await playUntilAll(all, ada, (vs) => {
+    for (const x of RES) for (const y of RES) if (x !== y && vs[0].hand.resources[x] >= 1 && vs[1].hand.resources[y] >= 1 && vs[2].hand.resources[y] >= 1) [a, b] = [x, y];
+    return !!a;
+  });
+  const h0 = (await view(ada)).hand.resources;
+  const b0 = (await view(bo)).hand.resources;
+  const c0 = (await view(cy)).hand.resources;
+
+  // tapping a card in the hand opens the bench with that card already offered
+  await ada.page.getByRole('button', { name: new RegExp(`^Offer: ${LABEL[a]} from your hand`) }).click();
+  const bench = ada.page.getByRole('dialog', { name: 'Trade' });
+  await expect(bench).toBeVisible();
+  await expect(bench.getByRole('group', { name: 'Offer' }).getByRole('button', { name: new RegExp(`^Offer: ${LABEL[a]}, 1 picked`) })).toBeVisible();
+  await bench.getByRole('group', { name: 'Ask for' }).getByRole('button', { name: new RegExp(`^Ask for: ${LABEL[b]}`) }).click();
+  // everyone is selected by default
+  for (const n of ['Bo', 'Cy', 'Di']) await expect(bench.getByRole('button', { name: `Send to ${n}` })).toHaveAttribute('aria-pressed', 'true');
+  await bench.getByRole('button', { name: 'Offer to everyone' }).click();
+  await expect(bench).toBeHidden();
+
+  const mine = ada.page.getByRole('list', { name: 'Trade offers' }).getByRole('listitem').filter({ hasText: 'Your offer' });
+  const row = (n: string) => mine.getByRole('list', { name: 'Responses' }).getByRole('listitem').filter({ hasText: n });
+  for (const n of ['Bo', 'Cy', 'Di']) await expect(row(n).getByText('Thinking')).toBeVisible();
+  const players = ada.page.getByRole('list', { name: 'Players' });
+  await expect(players.getByLabel('is thinking about your offer')).toHaveCount(3);
+
+  const incoming = (p: P) => p.page.getByRole('list', { name: 'Trade offers' }).getByRole('listitem').filter({ hasText: 'Ada' });
+  await expect(incoming(cy).getByText('You get')).toBeVisible();
+  await shot(cy, 'trade-incoming-390');
+  await incoming(bo).getByRole('button', { name: 'Accept' }).click();
+  await expect(row('Bo').getByText('Accepted', { exact: true })).toBeVisible();
+  await expect(row('Cy').getByText('Thinking')).toBeVisible();
+  await incoming(cy).getByRole('button', { name: 'Accept' }).tap();
+  await incoming(di).getByRole('button', { name: 'Decline' }).click();
+  await expect(row('Cy').getByText('Accepted', { exact: true })).toBeVisible();
+  await expect(row('Di').getByText('Declined')).toBeVisible();
+  await expect(players.getByLabel('accepted your offer')).toHaveCount(2);
+  await expect(players.getByLabel('declined your offer')).toHaveCount(1);
+  // Di's card is gone (classic keeps a quiet "declined" line with a way back)
+  await expect(incoming(di)).toHaveCount(0);
+  await expect(di.page.getByRole('list', { name: 'Trade activity' }).getByRole('button', { name: 'Accept after all' })).toBeVisible();
+  await expect(row('Bo').getByRole('button', { name: 'Trade with Bo' })).toBeEnabled();
+  await expect(row('Di').getByRole('button')).toHaveCount(0);
+  await shot(ada, 'trade-two-acceptors-1440');
+
+  // pick the second acceptor
+  await row('Cy').getByRole('button', { name: 'Trade with Cy' }).click();
+  await expect(mine).toHaveCount(0);
+  await expect.poll(async () => (await view(cy)).hand.resources[a]).toBe(c0[a] + 1);
+  expect((await view(cy)).hand.resources[b]).toBe(c0[b] - 1);
+  expect((await view(ada)).hand.resources[b]).toBe(h0[b] + 1);
+  expect((await view(bo)).hand.resources).toEqual(b0);
+  await expect(incoming(bo)).toHaveCount(0);
+  await expect(cy.page.getByRole('list', { name: 'Trade activity' }).getByText(/Traded with/)).toBeVisible();
+  await expect(players.getByLabel(/your offer/)).toHaveCount(0);
 
   for (const p of all) {
     expect.soft(leaks(p), `${p.name} leaks`).toEqual([]);

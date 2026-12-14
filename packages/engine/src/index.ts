@@ -20,6 +20,8 @@ export { createGame, applyAction, applySystem, victoryPoints, cloneState, MAX_OP
 export type { CreateGameOptions } from './engine';
 export { legalActions, autoAction, pendingActors } from './legal';
 export { playerView, redactEvent } from './view';
+export { botAction, bankFromLog, estimateHands } from './bot';
+export { pipsOf, vertexPips, vertexResources, rankByPips } from './strategy';
 
 // UI helpers: work on a GameView (or a GameState — both satisfy RulesCtx).
 export {

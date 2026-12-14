@@ -169,15 +169,15 @@ describe('room lifecycle', () => {
     expect(room.players[0].isHost).toBe(true);
     for (const o of others) o.send({ t: 'leaveRoom' });
     expect(hub.rooms.has(code)).toBe(true);
-    vi.advanceTimersByTime(10 * 60_000 + 1);
+    vi.advanceTimersByTime(5 * 60_000 + 1);
     expect(hub.rooms.has(code)).toBe(false);
   });
 
-  it('disconnected room is kept while someone reconnects within 10 minutes', () => {
+  it('disconnected room is kept while someone reconnects within 5 minutes', () => {
     vi.useFakeTimers();
     const { host, hub, code } = lobby(1);
     host.drop();
-    vi.advanceTimersByTime(9 * 60_000);
+    vi.advanceTimersByTime(4 * 60_000);
     const back = new FakeClient(hub);
     back.hello(host.token);
     vi.advanceTimersByTime(5 * 60_000);

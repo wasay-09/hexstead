@@ -12,6 +12,7 @@ import { generateBoard, seedFrom } from '../game/engine';
 import { edgeMid } from '../board/geometry';
 import type { GameMode } from '../game/types';
 import { Spinner } from '../ui/controls';
+import { SoundButton } from '../ui/SoundControl';
 import { toast } from '../ui/toast';
 import '../styles/screens.css';
 
@@ -156,6 +157,7 @@ export default function Home() {
             </Link>
           </>
         )}
+        <SoundButton />
         <ThemeToggle />
       </header>
 

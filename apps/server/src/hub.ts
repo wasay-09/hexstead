@@ -281,6 +281,10 @@ export class Hub {
         return room.setReady(s, msg.ready);
       case 'kick':
         return room.kick(s, msg.player);
+      case 'addBot':
+        return room.addBot(s, msg.level);
+      case 'setBotLevel':
+        return room.setBotLevel(s, msg.player, msg.level);
       case 'startGame':
         return room.startGame(s);
       case 'rematch':

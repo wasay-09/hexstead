@@ -1,8 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, Check, Copy, Crown, Link2, Share2, UserX, Lock, Eye, Info, Play, Users } from 'lucide-react';
-import type { ChatMessage, GameSettings, PlayerColor, RoomInfo } from '../game/types';
+import { ArrowLeft, Bot, Check, Copy, Crown, Link2, Plus, Share2, UserX, Lock, Eye, Info, Play, Users } from 'lucide-react';
+import type { BotLevel, ChatMessage, GameSettings, PlayerColor, RoomInfo } from '../game/types';
 import { PLAYER_COLORS } from '../game/types';
 import { net, useNet } from '../net/client';
 import { storage } from '../lib/storage';
@@ -27,6 +27,20 @@ export interface LobbyActions {
   start(): void;
   update(s: Partial<GameSettings>): void;
   chat(t: string): void;
+  addBot?(level: BotLevel): void;
+  setBotLevel?(id: string, level: BotLevel): void;
+}
+
+const BOT_LEVEL_OPTIONS: { value: BotLevel; label: string }[] = [
+  { value: 'easy', label: 'Easy' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'hard', label: 'Hard' },
+];
+const BOT_LEVEL_LABEL: Record<BotLevel, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+
+/** Bots are named "Juniper (bot)"; the badge already says it. */
+export function botDisplayName(name: string): string {
+  return name.replace(/ \(bot\)$/, '');
 }
 
 function SettingRow({ label, help, children }: { label: string; help?: string; children: React.ReactNode }) {
@@ -209,16 +223,35 @@ export function LobbyView({ room, you, chat, actions }: { room: RoomInfo; you: s
           <ul className="seats">
             <AnimatePresence initial={false}>
               {room.players.map((p) => (
-                <motion.li key={p.id} layout className={`seat ${p.id === you ? 'is-me' : ''}`} style={{ ['--pc' as string]: `var(--pc-${p.color})` }} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 20 }}>
+                <motion.li key={p.id} layout className={`seat ${p.id === you ? 'is-me' : ''} ${p.bot ? 'seat--bot' : ''}`} style={{ ['--pc' as string]: `var(--pc-${p.color})` }} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 20 }}>
                   <span className="seat__avatar">
-                    <Avatar name={p.name} color={p.color} size={40} dim={!p.connected} />
-                    <span className={`seat__dot ${p.connected ? 'is-on' : ''}`} aria-label={p.connected ? 'online' : 'offline'} />
+                    <Avatar name={p.bot ? botDisplayName(p.name) : p.name} color={p.color} size={40} dim={!p.connected} />
+                    {p.bot ? (
+                      <span className="seat__botmark" aria-hidden="true">
+                        <Bot size={12} />
+                      </span>
+                    ) : (
+                      <span className={`seat__dot ${p.connected ? 'is-on' : ''}`} aria-label={p.connected ? 'online' : 'offline'} />
+                    )}
                   </span>
                   <span className="seat__name">
-                    {p.name}
+                    <span className="seat__nametext">{p.bot ? botDisplayName(p.name) : p.name}</span>
                     {p.id === you && <span className="chip chip--accent">you</span>}
+                    {p.bot && (
+                      <span className="chip chip--bot" title={`Computer player, ${BOT_LEVEL_LABEL[p.bot]}`}>
+                        <Bot size={12} /> bot
+                      </span>
+                    )}
                   </span>
-                  {p.isHost ? (
+                  {p.bot ? (
+                    host && actions.setBotLevel ? (
+                      <span className="seat__level">
+                        <Segmented label={`${botDisplayName(p.name)} level`} value={p.bot} onChange={(level) => actions.setBotLevel?.(p.id, level)} options={BOT_LEVEL_OPTIONS} />
+                      </span>
+                    ) : (
+                      <span className="seat__state seat__state--bot">{BOT_LEVEL_LABEL[p.bot]}</span>
+                    )
+                  ) : p.isHost ? (
                     <span className="seat__state seat__state--host">
                       <Crown size={14} /> host
                     </span>
@@ -230,18 +263,30 @@ export function LobbyView({ room, you, chat, actions }: { room: RoomInfo; you: s
                     <span className="seat__state">not ready</span>
                   )}
                   {host && !p.isHost && (
-                    <button type="button" className="btn btn--ghost btn--icon btn--sm" onClick={() => actions.kick(p.id)} aria-label={`Remove ${p.name}`}>
+                    <button type="button" className="btn btn--ghost btn--icon btn--sm" onClick={() => actions.kick(p.id)} aria-label={`Remove ${p.bot ? botDisplayName(p.name) : p.name}`}>
                       <UserX size={16} />
                     </button>
                   )}
                 </motion.li>
               ))}
               {Array.from({ length: Math.max(0, room.settings.maxPlayers - room.players.length) }, (_, i) => (
-                <motion.li key={`empty${i}`} layout className="seat seat--empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                <motion.li key={`empty${i}`} layout className={`seat seat--empty ${i === 0 && host && actions.addBot ? 'seat--addbot' : ''}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                   <span className="seat__avatar seat__avatar--empty">
                     <Users size={16} />
                   </span>
                   <span className="seat__name muted">Open seat</span>
+                  {i === 0 && host && actions.addBot && (
+                    <span className="seat__addbot" role="group" aria-label="Add a bot">
+                      <span className="seat__addbotlabel">
+                        <Bot size={14} /> Add bot
+                      </span>
+                      {BOT_LEVEL_OPTIONS.map((o) => (
+                        <button key={o.value} type="button" className="btn btn--sm" onClick={() => actions.addBot?.(o.value)} aria-label={`Add ${o.label.toLowerCase()} bot`}>
+                          <Plus size={14} /> {o.label}
+                        </button>
+                      ))}
+                    </span>
+                  )}
                 </motion.li>
               ))}
             </AnimatePresence>
@@ -412,6 +457,8 @@ export default function Room() {
         start: () => net.startGame(),
         update: (s) => net.updateSettings(s),
         chat: (t) => net.chat(t),
+        addBot: (level) => net.addBot(level),
+        setBotLevel: (id, level) => net.setBotLevel(id, level),
       }}
     />
   );

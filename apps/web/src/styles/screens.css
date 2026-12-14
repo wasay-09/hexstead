@@ -448,6 +448,88 @@ a.btn {
 .seat__state--host {
   color: var(--accent-text);
 }
+/* Bots: badge on the avatar and next to the name, level picker for the host. */
+.seat--bot {
+  flex-wrap: wrap;
+}
+.seat__nametext {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.seat__botmark {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  box-shadow: 0 0 0 2px var(--raised);
+}
+.chip--bot {
+  height: 20px;
+  padding: 0 7px;
+  gap: 3px;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+.seat__state--bot {
+  color: var(--text-muted);
+}
+.seat__level .seg {
+  padding: 2px;
+}
+.seat__level .seg__opt {
+  min-height: 30px;
+  min-width: 0;
+  padding: 0 9px;
+  font-size: var(--fs-xs);
+}
+.seat__addbot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.seat__addbotlabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: var(--text-muted);
+}
+@media (max-width: 520px) {
+  .seat--addbot {
+    flex-wrap: wrap;
+  }
+  .seat--addbot .seat__addbot {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+  }
+  .seat--addbot .seat__addbot .btn {
+    flex: 1;
+    min-width: 0;
+    padding-inline: 6px;
+  }
+  .seat--addbot .seat__addbot .btn svg {
+    flex: none;
+  }
+  .seat--addbot .seat__addbotlabel {
+    display: none;
+  }
+  .seat__level {
+    order: 5;
+    width: 100%;
+    display: flex;
+    justify-content: flex-end;
+  }
+}
 .colors {
   display: flex;
   gap: 10px;

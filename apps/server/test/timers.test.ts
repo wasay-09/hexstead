@@ -54,10 +54,11 @@ describe('classic timers', () => {
     host.send({ t: 'action', seq: 1, action: { type: 'rollDice' } });
     expect(room().game!.phase).toBe('discard');
     expect(host.last('game').view.deadline).toBe(Date.now() + 30_000);
+    vi.advanceTimersByTime(10_000);
     others[0].send({ t: 'action', seq: 1, action: { type: 'discard', resources: { ore: 4 } } });
-    // still the same discard timer
-    expect(host.last('game').view.deadline).toBe(Date.now() + 30_000);
-    vi.advanceTimersByTime(30_000);
+    // only the disconnected p2 still owes: the offline grace takes over
+    expect(host.last('game').view.deadline).toBe(Date.now() + 5_000);
+    vi.advanceTimersByTime(5_000);
     const autos = autoEvents(host);
     expect(autos).toEqual([{ type: 'autoAction', player: 'p2', action: 'discard' }]);
     expect(room().game!.phase).toBe('moveRobber');

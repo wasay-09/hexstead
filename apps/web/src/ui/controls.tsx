@@ -219,6 +219,7 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
 
 export function Avatar({ name, color, size = 36, dim }: { name: string; color: PlayerColor; size?: number; dim?: boolean }) {
   const initials = name
+    .replace(/\s*\(bot\)$/, '') // computer players are named "Juniper (bot)"
     .trim()
     .split(/\s+/)
     .map((w) => w[0] ?? '')

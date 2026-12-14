@@ -10,7 +10,7 @@ A real-time multiplayer board game for the browser, as smooth on a phone as it i
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white)
 ![Node](https://img.shields.io/badge/Node-WebSocket_server-417e38?logo=nodedotjs&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-219_passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-264_passing-2ea44f)
 ![PWA](https://img.shields.io/badge/PWA-installable-5a0fc8)
 ![License: MIT](https://img.shields.io/badge/license-MIT-yellow)
 
@@ -39,7 +39,7 @@ A real-time multiplayer board game for the browser, as smooth on a phone as it i
 | **Rush** | No turns. Dice roll on a timer (5–20 s), everyone builds and trades at once, and players can vote to roll early. The bandit passes around the table on each seven, and each player can play one dev card per roll. A game takes about ten minutes. |
 
 ### Your room, your rules
-Create a room, share the link, and set the table:
+Create a room, share the link, fill empty seats with **bots (Easy, Medium or Hard)**, and set the table:
 **mode · map · seats · points to win (3–20) · hand limit on a seven (5–20) · random or balanced dice · friendly bandit · turn timer or Rush dice interval · hide bank cards · private or public room.**
 
 ### The full base game
@@ -49,10 +49,17 @@ Create a room, share the link, and set the table:
 - Roads, homesteads and cities, with correct placement rules everywhere
 - All five development cards: Ranger, Trailblazer, Good Harvest, Corner the Market, Landmark
 - Longest road (including roads broken by an opponent) and largest patrol
-- Bank and harbour trades (4:1, 3:1, 2:1). Player trades with offers, counter-offers, accept or decline, and confirm
-- Turn timers that play for you when time runs out
+- Bank and harbour trades (4:1, 3:1, 2:1). Player trades in a few taps: tap cards in your hand to offer, see live who accepted, declined or is still thinking, and trade with any acceptor. Counter-offers in Classic, a 10-second expiry bar in Rush
+- Turn timers that play for you when time runs out, placing your homesteads on the best-odds spots
+- If a player drops, their turn is played for them after 5 seconds instead of waiting out the timer; if everyone leaves, the game pauses, and the room closes after 5 minutes
 - Reconnect after a refresh or a lost connection without losing your seat
 - Chat, a game log, and a game-over screen with a points breakdown, per-player stats and a dice histogram compared against the expected odds
+
+### Bots
+Add computer players from the lobby. They only see what a human in their seat could see.
+- **Easy**: grabs good spots, builds whatever it can afford, never trades with you.
+- **Medium**: plans its next build, trades with the bank and harbours, plays Rangers, and accepts fair trades.
+- **Hard**: also weighs scarce resources, plans roads toward the best spots and longest road, targets the leader with the bandit, and asks the table for trades.
 
 ### Fair dice
 - **Random**: two independent dice.
@@ -63,6 +70,7 @@ Create a room, share the link, and set the table:
 - SVG board with drag, pinch and scroll zoom, and large touch targets. On touch screens you tap to select a spot, then confirm, so you don't misplace pieces
 - Layouts for phone portrait, phone landscape and desktop, with light and dark themes
 - Animations for dice, resource cards, dev card reveals, pieces dropping in, the bandit's arc and award badges. Reduced-motion settings are respected
+- Sound for dice, harvests, building, dev cards, the bandit, trades, your turn and the timer's last seconds, all synthesized in the browser (no audio files). Mute and volume in the game header
 - Installable PWA. The game screen loads as a separate chunk (about 20 KB gzipped)
 
 ## Screenshots
@@ -70,7 +78,7 @@ Create a room, share the link, and set the table:
 <table>
 <tr>
 <td width="50%"><img src="docs/media/home.jpg" alt="Home screen"/><br/><sub><b>Home</b>: start a Classic or Rush game, join by code, or browse open tables</sub></td>
-<td width="50%"><img src="docs/media/lobby-settings.jpg" alt="Room lobby with host settings"/><br/><sub><b>Room</b>: invite link, seats and colours, and the host's table rules</sub></td>
+<td width="50%"><img src="docs/media/lobby-settings.jpg" alt="Room lobby with host settings"/><br/><sub><b>Room</b>: invite link, seats, bots and colours, and the host's table rules</sub></td>
 </tr>
 <tr>
 <td><img src="docs/media/six-players.jpg" alt="Six players on the big island"/><br/><sub><b>5–6 players</b>: the big island, during a build break</sub></td>
@@ -81,7 +89,7 @@ Create a room, share the link, and set the table:
 <td><img src="docs/media/dev-monopoly.jpg" alt="Playing Corner the Market"/><br/><sub><b>Corner the Market</b>: everyone's cards of one resource fly to you</sub></td>
 </tr>
 <tr>
-<td><img src="docs/media/trade.jpg" alt="Trade composer"/><br/><sub><b>Trading</b>: bank, harbour and player offers</sub></td>
+<td><img src="docs/media/trade.jpg" alt="Trade composer"/><br/><sub><b>Trading</b>: see who accepted, then trade with any of them</sub></td>
 <td><img src="docs/media/game-over.jpg" alt="Game over screen"/><br/><sub><b>Game over</b>: points, stats, and the dice histogram against the expected curve</sub></td>
 </tr>
 </table>
@@ -145,9 +153,9 @@ PORT=8787 pnpm --filter @hexstead/server start    # serves the app and /ws on on
 ## Tests
 
 ```bash
-pnpm --filter @hexstead/engine test     # 146 rule tests + fuzzing (FUZZ_GAMES=2000 plays 14,000 full games)
-pnpm --filter @hexstead/server test     # 53 tests: rooms, timers, reconnect, hidden info, full games over real sockets
-npx playwright test                     # 20 multi-browser end-to-end flows
+pnpm --filter @hexstead/engine test     # 166 rule tests + bot simulations + fuzzing (FUZZ_GAMES=2000 plays 14,000 full games)
+pnpm --filter @hexstead/server test     # 76 tests: rooms, bots, timers, offline play, reconnect, hidden info, full games over real sockets
+npx playwright test                     # 22 multi-browser end-to-end flows
 LIVE_URL=https://… npx playwright test -c playwright.live.config.ts   # smoke-test a deployed site
 ```
 
@@ -155,9 +163,7 @@ The fuzzer plays thousands of complete games in every mode and player count. Aft
 
 ## Roadmap
 
-- [ ] Sound effects
 - [ ] Accounts, ranked play, friends
-- [ ] Bots to fill empty seats
 - [ ] iOS and Android apps (Capacitor shell around the same web app)
 - [ ] More maps and expansions
 - [ ] Saving rooms so they survive a server restart

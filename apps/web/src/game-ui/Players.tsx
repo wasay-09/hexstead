@@ -1,10 +1,26 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Route, Shield, WifiOff, Layers, ScrollText, Trash2 } from 'lucide-react';
-import type { GameView, PublicPlayer } from '../game/types';
+import { Bot, Route, Shield, WifiOff, Layers, ScrollText, Trash2 } from 'lucide-react';
+import type { BotLevel, GameView, PublicPlayer } from '../game/types';
 import { anchors } from '../anim/fx';
 import { Avatar } from '../ui/controls';
 import { ARMY_LABEL, ROAD_LABEL } from '../game/labels';
 import { timedPlayers } from '../game/status';
+import { useNet } from '../net/client';
+
+const BOT_LEVEL_LABEL: Record<BotLevel, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+
+/** Bot level of a seat (from the room info; null for humans and in local games). */
+function useBotLevel(id: string): BotLevel | null {
+  return useNet((s) => s.room?.players.find((p) => p.id === id)?.bot ?? null);
+}
+
+function BotBadge({ level, size }: { level: BotLevel; size: number }) {
+  return (
+    <span className="pbot" title={`Bot · ${BOT_LEVEL_LABEL[level]}`} aria-label={`Bot, ${BOT_LEVEL_LABEL[level]}`} role="img">
+      <Bot size={size} />
+    </span>
+  );
+}
 
 /** Changes key when the number goes up, so a CSS bump replays. */
 export function useBump(value: number): number {
@@ -64,7 +80,7 @@ function Stat({ icon, value, label, anchor, bump }: { icon: React.ReactNode; val
   );
 }
 
-export function PlayerRow({ view, p, compact }: { view: GameView; p: PublicPlayer; compact?: boolean }) {
+export function PlayerRow({ view, p, compact, badge }: { view: GameView; p: PublicPlayer; compact?: boolean; badge?: React.ReactNode }) {
   const active = timedPlayers(view).includes(p.id) || (view.phase !== 'rush' && view.players[view.currentPlayer]?.id === p.id && view.phase !== 'gameOver');
   const mine = p.id === view.me;
   const cardsBump = useBump(p.resourceCount);
@@ -73,6 +89,8 @@ export function PlayerRow({ view, p, compact }: { view: GameView; p: PublicPlaye
   const owes = view.pendingDiscards[p.id];
   const showTimer = !!view.deadline && timedPlayers(view).includes(p.id);
   const avatarSize = compact ? 30 : 40;
+  const bot = useBotLevel(p.id);
+  const name = bot ? p.name.replace(/ \(bot\)$/, '') : p.name;
 
   if (compact) {
     return (
@@ -80,10 +98,14 @@ export function PlayerRow({ view, p, compact }: { view: GameView; p: PublicPlaye
         <span className="pchip__avatar">
           <Avatar name={p.name} color={p.color} size={avatarSize} dim={!p.connected} />
           {showTimer && <TimerRing deadline={view.deadline} totalMs={timerTotal(view)} size={avatarSize + 8} />}
+          {badge}
           {!p.connected && <WifiOff className="pchip__off" size={12} aria-label="Disconnected" />}
         </span>
         <span className="pchip__body">
-          <span className="pchip__name">{mine ? 'You' : p.name}</span>
+          <span className="pchip__name">
+            {bot && <BotBadge level={bot} size={11} />}
+            {mine ? 'You' : name}
+          </span>
           <span className="pchip__stats">
             <Stat icon={<Layers size={12} />} value={p.resourceCount} label="Resource cards" anchor={mine ? undefined : `player:${p.id}`} bump={cardsBump} />
             <Stat icon={<ScrollText size={12} />} value={p.devCardCount} label="Development cards" bump={devBump} />
@@ -108,10 +130,12 @@ export function PlayerRow({ view, p, compact }: { view: GameView; p: PublicPlaye
       <span className="prow__avatar">
         <Avatar name={p.name} color={p.color} size={avatarSize} dim={!p.connected} />
         {showTimer && <TimerRing deadline={view.deadline} totalMs={timerTotal(view)} size={avatarSize + 10} />}
+        {badge}
       </span>
       <span className="prow__main">
         <span className="prow__name">
-          <span className="prow__nametext">{p.name}</span>
+          <span className="prow__nametext">{name}</span>
+          {bot && <BotBadge level={bot} size={12} />}
           {mine && <span className="chip chip--accent">you</span>}
           {!p.connected && (
             <span className="prow__offline">
@@ -153,12 +177,12 @@ export function PlayerRow({ view, p, compact }: { view: GameView; p: PublicPlaye
   );
 }
 
-export function PlayersPanel({ view, compact }: { view: GameView; compact?: boolean }) {
+export function PlayersPanel({ view, compact, badges }: { view: GameView; compact?: boolean; badges?: Record<string, React.ReactNode> }) {
   // seat order, starting from me so my row is predictable
   return (
     <ul className={compact ? 'pstrip' : 'plist'} aria-label="Players" ref={anchors.ref('players') as unknown as React.Ref<HTMLUListElement>}>
       {view.players.map((p) => (
-        <PlayerRow key={p.id} view={view} p={p} compact={compact} />
+        <PlayerRow key={p.id} view={view} p={p} compact={compact} badge={badges?.[p.id]} />
       ))}
     </ul>
   );

@@ -38,7 +38,10 @@ function clone<T>(x: T): T {
 }
 
 export interface FakeEngine extends Engine {
-  calls: { system: SystemAction[] };
+  calls: { system: SystemAction[]; bot: PlayerId[] };
+  /** Fake bot behaviour: normal, never acts, or always proposes an illegal move. */
+  botMode: 'normal' | 'idle' | 'illegal';
+  respondsToOffers: boolean;
   /** When set, the next roll (classic rollDice or rushRoll) makes these players owe a discard. */
   nextSevenDiscards: Record<PlayerId, number> | null;
   /** When true, voteRoll in the fake engine never rolls itself (server must). */
@@ -47,7 +50,9 @@ export interface FakeEngine extends Engine {
 
 export function makeFakeEngine(): FakeEngine {
   const fe: FakeEngine = {
-    calls: { system: [] },
+    calls: { system: [], bot: [] },
+    botMode: 'normal',
+    respondsToOffers: true,
     nextSevenDiscards: null,
     engineRollsOnVotes: false,
 
@@ -190,12 +195,26 @@ export function makeFakeEngine(): FakeEngine {
             give: action.give,
             get: action.get,
             to: s.players.filter((p) => p.id !== player).map((p) => p.id),
-            responses: {},
+            responses: Object.fromEntries(s.players.filter((p) => p.id !== player).map((p) => [p.id, 'pending' as const])),
             counterTo: null,
             createdAt: s.actionCounter,
           };
           s.trades.push(offer);
           events.push({ type: 'tradeOffered', offer });
+          break;
+        }
+        case 'respondTrade': {
+          const o = s.trades.find((t) => t.id === action.offerId);
+          if (!o || !o.to.includes(player)) return fail('no offer');
+          o.responses[player] = action.response === 'accept' ? 'accepted' : 'declined';
+          events.push({ type: 'tradeResponded', offerId: o.id, player, response: o.responses[player] as 'accepted' | 'declined' });
+          break;
+        }
+        case 'cancelTrade': {
+          const o = s.trades.find((t) => t.id === action.offerId);
+          if (!o || o.from !== player) return fail('not yours');
+          s.trades = s.trades.filter((t) => t !== o);
+          events.push({ type: 'tradeCancelled', offerId: o.id, reason: 'cancelled' });
           break;
         }
         case 'buyDevCard':
@@ -315,6 +334,26 @@ export function makeFakeEngine(): FakeEngine {
         log: [],
       };
     },
+
+    botAction(view, _level, _rng) {
+      // Minimal stand-in: discard, roll, answer offers with a decline, end turn.
+      const me = view.me!;
+      fe.calls.bot.push(me);
+      if (fe.botMode === 'idle') return null;
+      if (fe.botMode === 'illegal') return { type: 'placeRoad', edge: 999 };
+      if (view.pendingDiscards[me]) return { type: 'discard', resources: { ...zero(), ore: 1 } };
+      if (view.rush?.robber?.player === me) return { type: 'moveRobber', tile: 2 };
+      const offer = view.trades.find((t) => t.to.includes(me) && t.responses[me] !== 'declined' && t.from !== me);
+      if (offer && fe.respondsToOffers) return { type: 'respondTrade', offerId: offer.id, response: 'decline' };
+      const cur = view.players[view.currentPlayer]?.id;
+      if (cur !== me || view.settings.mode === 'rush') return null;
+      if (view.phase === 'preRoll') return { type: 'rollDice' };
+      if (view.phase === 'main') return { type: 'endTurn' };
+      if (view.phase === 'moveRobber') return { type: 'moveRobber', tile: 2 };
+      return null;
+    },
+
+    createBotRng: () => ({ rng: [1] }),
 
     redactEvent(e, viewer) {
       if (e.type === 'devCardBought' && e.player !== viewer) return { ...e, card: null };

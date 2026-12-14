@@ -1,342 +1,876 @@
-import { useEffect, useMemo, useState } from 'react';
+// Trading UI: a docked trade bench (players / bank & harbours) that sits over the bottom of the
+// board so the hand stays tappable, live offer cards right above the hand, per-player response
+// status with one-tap "Trade with …", a quiet ticker for other people's trades, and receipts.
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowDown, Check, Landmark, Users, X, CornerUpLeft, Clock } from 'lucide-react';
-import type { Action, GameView, PlayerId, Resource, ResourceCounts, TradeOffer } from '../game/types';
+import { ArrowLeftRight, Check, CornerUpLeft, Landmark, Minus, Users, X, ArrowRight, Undo2 } from 'lucide-react';
+import type { Action, GameEvent, GameView, PlayerId, Resource, ResourceCounts, TradeOffer } from '../game/types';
 import { RESOURCES } from '../game/types';
-import { canAfford, emptyCounts, totalCards, tradeRatios } from '../game/engine';
+import { canAfford, emptyCounts, playerById, totalCards, tradeRatios } from '../game/engine';
 import { ResIcon } from '../ui/art';
 import { RESOURCE_LABEL } from '../game/labels';
 import { Avatar, Segmented, Spinner } from '../ui/controls';
-import { Cards } from '../game/log';
+import '../styles/trade.css';
 
-export interface ComposerSeed {
-  tab: 'bank' | 'players';
-  give?: ResourceCounts;
-  get?: ResourceCounts;
+/** Rush offers close after this long (server `tradeExpiryMs`). */
+export const RUSH_OFFER_MS = 10_000;
+
+// ── Draft (composer state lives in GameScreen so the hand can feed it) ──────
+
+export type TradeTab = 'players' | 'bank';
+export interface TradeDraft {
+  tab: TradeTab;
+  give: ResourceCounts;
+  get: ResourceCounts;
+  /** Recipients (player tab). */
+  to: PlayerId[];
+  /** Counter-offer to this offer id (players tab, fixed recipient). */
   counterTo?: string;
-  to?: PlayerId[];
 }
+
+let lastTab: TradeTab = 'players';
 
 function add(c: ResourceCounts, r: Resource, n: number): ResourceCounts {
   return { ...c, [r]: Math.max(0, c[r] + n) };
 }
+function cleared(c: ResourceCounts, r: Resource): ResourceCounts {
+  return c[r] ? { ...c, [r]: 0 } : c;
+}
 
-function Tray({ counts, onRemove, empty, label }: { counts: ResourceCounts; onRemove: (r: Resource) => void; empty: string; label: string }) {
-  const items = RESOURCES.flatMap((r) => Array.from({ length: counts[r] }, (_, i) => ({ r, i })));
+export function useTradeDraft(view: GameView) {
+  const [draft, setDraft] = useState<TradeDraft | null>(null);
+  const me = view.me;
+  const others = useMemo(() => view.players.filter((p) => p.id !== me).map((p) => p.id), [view.players, me]);
+  const hand = view.hand?.resources ?? null;
+  const ratios = useMemo(() => (me ? tradeRatios(view, me) : null), [view, me]);
+
+  const open = useCallback(
+    (seed?: Partial<TradeDraft>) => {
+      const tab = seed?.counterTo ? 'players' : (seed?.tab ?? lastTab);
+      setDraft({ tab, give: seed?.give ?? emptyCounts(), get: seed?.get ?? emptyCounts(), to: seed?.to ?? others, counterTo: seed?.counterTo });
+    },
+    [others],
+  );
+  const close = useCallback(() => setDraft(null), []);
+  const setTab = useCallback((tab: TradeTab) => {
+    lastTab = tab;
+    setDraft((d) => (d ? { ...d, tab, give: emptyCounts(), get: emptyCounts() } : d));
+  }, []);
+
+  /** +1 to give (players) or +1 batch (bank); also opens the bench when it's closed. */
+  const giveMore = useCallback(
+    (r: Resource) => {
+      if (!hand || !ratios) return;
+      setDraft((d) => {
+        const base: TradeDraft = d ?? { tab: lastTab, give: emptyCounts(), get: emptyCounts(), to: others };
+        const step = base.tab === 'bank' ? ratios[r] : 1;
+        if (hand[r] - base.give[r] < step) return d ?? base;
+        return { ...base, give: add(base.give, r, step), get: cleared(base.get, r) };
+      });
+    },
+    [hand, ratios, others],
+  );
+
+  // keep the draft honest when the hand shrinks (a trade went through, a seven, …)
+  useEffect(() => {
+    if (!draft || !hand || !ratios) return;
+    let changed = false;
+    const give = { ...draft.give };
+    for (const r of RESOURCES) {
+      const step = draft.tab === 'bank' ? ratios[r] : 1;
+      while (give[r] > hand[r]) {
+        give[r] = Math.max(0, give[r] - step);
+        changed = true;
+      }
+    }
+    if (changed) setDraft({ ...draft, give });
+  }, [draft, hand, ratios]);
+
+  return useMemo(() => ({ draft, setDraft, open, close, setTab, giveMore }), [draft, open, close, setTab, giveMore]);
+}
+
+// ── Small pieces ────────────────────────────────────────────────────────
+
+/** Resource tokens with explicit counts, e.g. [brick 2] [ore 1]. `short` marks cards you lack. */
+export function Tokens({ counts, short, size = 22 }: { counts: ResourceCounts; short?: Partial<ResourceCounts>; size?: number }) {
+  const parts = RESOURCES.filter((r) => counts[r] > 0);
   return (
-    <div className="tray" aria-label={label}>
-      <AnimatePresence initial={false} mode="popLayout">
-        {items.length === 0 ? (
-          <motion.span key="empty" className="tray__empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            {empty}
-          </motion.span>
-        ) : (
-          items.map(({ r, i }) => (
-            <motion.button
-              layout
-              key={`${r}${i}`}
-              type="button"
-              className="tray__card"
-              onClick={() => onRemove(r)}
-              aria-label={`Remove one ${RESOURCE_LABEL[r]}`}
-              initial={{ opacity: 0, y: 10, scale: 0.7 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.6 }}
-              transition={{ type: 'spring', stiffness: 600, damping: 32 }}
-            >
-              <ResIcon resource={r} size={28} title={false} />
-            </motion.button>
-          ))
-        )}
-      </AnimatePresence>
-    </div>
+    <span className="toks">
+      {parts.map((r) => (
+        <span key={r} className={`tok ${short?.[r] ? 'is-short' : ''}`} title={`${counts[r]} ${RESOURCE_LABEL[r]}`}>
+          <ResIcon resource={r} size={size} title={false} />
+          <b className="num">{counts[r]}</b>
+        </span>
+      ))}
+    </span>
   );
 }
 
-function Picker({
-  onPick,
-  disabled,
-  badge,
+function dealText(c: ResourceCounts) {
+  return RESOURCES.filter((r) => c[r])
+    .map((r) => `${c[r]} ${RESOURCE_LABEL[r]}`)
+    .join(', ');
+}
+
+function shortOf(hand: ResourceCounts | null, need: ResourceCounts): ResourceCounts {
+  const s = emptyCounts();
+  for (const r of RESOURCES) s[r] = Math.max(0, need[r] - (hand?.[r] ?? 0));
+  return s;
+}
+
+/** First time this client saw each offer: drives the Rush expiry bar. */
+const firstSeen = new Map<string, number>();
+function seenAt(id: string) {
+  let t = firstSeen.get(id);
+  if (t === undefined) {
+    t = Date.now();
+    firstSeen.set(id, t);
+  }
+  return t;
+}
+
+function ExpiryBar({ id }: { id: string }) {
+  // computed once: changing animation-delay on a running animation would count the time twice
+  const [elapsed] = useState(() => Math.min(RUSH_OFFER_MS, Date.now() - seenAt(id)));
+  return (
+    <span className="tcard__expiry" aria-hidden="true">
+      <span style={{ animationDuration: `${RUSH_OFFER_MS}ms`, animationDelay: `-${elapsed}ms` }} />
+    </span>
+  );
+}
+
+function RChip({
+  r,
+  n,
   sub,
-  label,
+  disabled,
+  onAdd,
+  onRemove,
+  verb,
 }: {
-  onPick: (r: Resource) => void;
-  disabled: (r: Resource) => boolean;
-  badge?: (r: Resource) => string | null;
-  sub?: (r: Resource) => string | null;
-  label: string;
+  r: Resource;
+  n: number;
+  sub?: ReactNode;
+  disabled: boolean;
+  onAdd: () => void;
+  onRemove: () => void;
+  verb: string;
 }) {
   return (
-    <div className="picker" role="group" aria-label={label}>
-      {RESOURCES.map((r) => (
-        <button key={r} type="button" className="picker__btn" disabled={disabled(r)} onClick={() => onPick(r)} aria-label={`${label}: ${RESOURCE_LABEL[r]}${sub?.(r) ? `, ${sub(r)}` : ''}`}>
-          <ResIcon resource={r} size={34} title={false} />
-          {badge?.(r) && <span className="picker__badge">{badge(r)}</span>}
-          {sub?.(r) != null && <span className="picker__sub num">{sub(r)}</span>}
-        </button>
-      ))}
+    <div className={`rchip ${n ? 'is-on' : ''}`}>
+      <button type="button" className="rchip__add" disabled={disabled} onClick={onAdd} aria-label={`${verb} ${RESOURCE_LABEL[r]}${n ? `, ${n} picked` : ''}`}>
+        <ResIcon resource={r} size={30} title={false} />
+        <span className="rchip__sub num">{sub}</span>
+      </button>
+      {n > 0 && (
+        <>
+          <span className="rchip__n num" aria-hidden="true">
+            {n}
+          </span>
+          <button type="button" className="rchip__minus" onClick={onRemove} aria-label={`One less ${RESOURCE_LABEL[r]}`}>
+            <Minus size={14} strokeWidth={3} />
+          </button>
+        </>
+      )}
     </div>
   );
 }
 
-export function TradeComposer({ view, seed, act, onDone, busy }: { view: GameView; seed: ComposerSeed; act: (a: Action) => void; onDone: () => void; busy: boolean }) {
+// ── Composer ────────────────────────────────────────────────────────────
+
+export function TradeComposer({
+  view,
+  draft,
+  setDraft,
+  setTab,
+  act,
+  onClose,
+  busy,
+  canBank,
+  canOffer,
+}: {
+  view: GameView;
+  draft: TradeDraft;
+  setDraft: (d: TradeDraft) => void;
+  setTab: (t: TradeTab) => void;
+  act: (a: Action) => void;
+  onClose: () => void;
+  busy: boolean;
+  canBank: boolean;
+  canOffer: boolean;
+}) {
   const me = view.me!;
   const hand = view.hand!.resources;
-  const rush = view.settings.mode === 'rush';
-  const [tab, setTab] = useState<'bank' | 'players'>(seed.tab);
-  const [give, setGive] = useState<ResourceCounts>(seed.give ?? emptyCounts());
-  const [get, setGet] = useState<ResourceCounts>(seed.get ?? emptyCounts());
-  const others = view.players.filter((p) => p.id !== me);
-  const [to, setTo] = useState<PlayerId[]>(seed.to ?? others.map((p) => p.id));
   const ratios = useMemo(() => tradeRatios(view, me), [view, me]);
-  const counter = !!seed.counterTo;
+  const others = view.players.filter((p) => p.id !== me);
+  const counter = draft.counterTo ? view.trades.find((t) => t.id === draft.counterTo) : undefined;
+  const { give, get, tab } = draft;
+  const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!counter) {
-      setGive(emptyCounts());
-      setGet(emptyCounts());
-    }
-  }, [tab, counter]);
+    ref.current?.focus({ preventScroll: true });
+  }, []);
 
-  const credits = RESOURCES.reduce((s, r) => s + Math.floor(give[r] / ratios[r]), 0);
-  const getN = totalCards(get);
-
-  if (tab === 'bank') {
-    const remaining = credits - getN;
-    const ok = credits > 0 && remaining === 0 && RESOURCES.every((r) => give[r] % ratios[r] === 0);
-    return (
-      <div className="composer">
-        {!counter && (
-          <Segmented
-            label="Trade with"
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: 'bank', label: <span className="seg-ico"><Landmark size={15} /> Bank &amp; harbours</span> },
-              { value: 'players', label: <span className="seg-ico"><Users size={15} /> Players</span> },
-            ]}
-          />
-        )}
-        <section className="composer__sec">
-          <h3 className="composer__h">You give</h3>
-          <Picker
-            label="Give to the bank"
-            onPick={(r) => {
-              setGive(add(give, r, ratios[r]));
-              if (get[r]) setGet(add(get, r, -get[r]));
-            }}
-            disabled={(r) => hand[r] - give[r] < ratios[r]}
-            badge={(r) => `${ratios[r]}:1`}
-            sub={(r) => String(hand[r] - give[r])}
-          />
-          <Tray counts={give} onRemove={(r) => setGive(add(give, r, -ratios[r]))} empty="Tap a resource above" label="Cards you give" />
-        </section>
-        <div className="composer__arrow" aria-hidden="true">
-          <ArrowDown size={18} />
-        </div>
-        <section className="composer__sec">
-          <h3 className="composer__h">
-            You get {credits > 0 && <span className="muted">({getN}/{credits})</span>}
-          </h3>
-          <Picker
-            label="Take from the bank"
-            onPick={(r) => setGet(add(get, r, 1))}
-            disabled={(r) => give[r] > 0 || remaining <= 0 || (view.bank ? view.bank[r] - get[r] <= 0 : false)}
-            sub={view.bank ? (r) => String(view.bank![r] - get[r]) : undefined}
-          />
-          <Tray counts={get} onRemove={(r) => setGet(add(get, r, -1))} empty={credits ? `Pick ${credits} card${credits > 1 ? 's' : ''}` : 'Give something first'} label="Cards you get" />
-        </section>
-        <button
-          type="button"
-          className="btn btn--primary btn--block btn--lg"
-          disabled={!ok || busy}
-          onClick={() => {
-            act({ type: 'bankTrade', give, get });
-            onDone();
-          }}
-        >
-          {busy ? <Spinner /> : <Check size={18} />} Trade with the bank
-        </button>
-      </div>
-    );
-  }
-
-  const ok = totalCards(give) > 0 && getN > 0 && canAfford(hand, give) && to.length > 0;
-  return (
-    <div className="composer">
-      {!counter && (
+  const head = (
+    <div className="bench__head">
+      {counter ? (
+        <h2 className="bench__title">
+          <CornerUpLeft size={16} /> Counter {playerById(view, counter.from)?.name}&rsquo;s offer
+        </h2>
+      ) : (
         <Segmented
           label="Trade with"
           value={tab}
           onChange={setTab}
           options={[
-            { value: 'bank', label: <span className="seg-ico"><Landmark size={15} /> Bank &amp; harbours</span> },
-            { value: 'players', label: <span className="seg-ico"><Users size={15} /> Players</span> },
+            { value: 'players', label: <span className="seg-ico"><Users size={15} /> Players</span>, disabled: !canOffer },
+            { value: 'bank', label: <span className="seg-ico"><Landmark size={15} /> Bank &amp; harbours</span>, disabled: !canBank },
           ]}
         />
       )}
-      <section className="composer__sec">
-        <h3 className="composer__h">You give</h3>
-        <Picker label="Offer" onPick={(r) => { setGive(add(give, r, 1)); if (get[r]) setGet(add(get, r, -get[r])); }} disabled={(r) => hand[r] - give[r] <= 0} sub={(r) => String(hand[r] - give[r])} />
-        <Tray counts={give} onRemove={(r) => setGive(add(give, r, -1))} empty="Pick cards from your hand" label="Cards you offer" />
-      </section>
-      <div className="composer__arrow" aria-hidden="true">
-        <ArrowDown size={18} />
-      </div>
-      <section className="composer__sec">
-        <h3 className="composer__h">You want</h3>
-        <Picker label="Ask for" onPick={(r) => { setGet(add(get, r, 1)); if (give[r]) setGive(add(give, r, -give[r])); }} disabled={() => false} />
-        <Tray counts={get} onRemove={(r) => setGet(add(get, r, -1))} empty="Pick what you want" label="Cards you ask for" />
-      </section>
-      {!counter && (
-        <section className="composer__sec">
-          <h3 className="composer__h">Send to</h3>
-          <div className="composer__to">
+      <button type="button" className="btn btn--ghost btn--icon btn--sm bench__close" onClick={onClose} aria-label="Close trade">
+        <X size={18} />
+      </button>
+    </div>
+  );
+
+  let body: ReactNode;
+  if (tab === 'bank') {
+    const credits = RESOURCES.reduce((s, r) => s + Math.floor(give[r] / ratios[r]), 0);
+    const getN = totalCards(get);
+    const ok = credits > 0 && getN === credits && RESOURCES.every((r) => give[r] % ratios[r] === 0);
+    const bankLeft = (r: Resource) => (view.bank ? view.bank[r] - get[r] : Infinity);
+    body = (
+      <>
+        <div className="bench__row">
+          <div className="bench__label">
+            <span>You give</span>
+            <span className="bench__hint">best rate for each card</span>
+          </div>
+          <div className="rchips" role="group" aria-label="Give to the bank">
+            {RESOURCES.map((r) => (
+              <RChip
+                key={r}
+                r={r}
+                n={give[r]}
+                verb="Give to the bank:"
+                sub={<span className={`rate rate--${ratios[r]}`}>{ratios[r]}:1</span>}
+                disabled={hand[r] - give[r] < ratios[r]}
+                onAdd={() => setDraft({ ...draft, give: add(give, r, ratios[r]), get: cleared(get, r) })}
+                onRemove={() => setDraft({ ...draft, give: add(give, r, -ratios[r]) })}
+              />
+            ))}
+          </div>
+        </div>
+        <div className="bench__row">
+          <div className="bench__label">
+            <span>You get</span>
+            <span className="bench__hint">{!credits ? 'give something first' : getN < credits ? `pick ${credits - getN}` : 'ready'}</span>
+          </div>
+          <div className="rchips" role="group" aria-label="Take from the bank">
+            {RESOURCES.map((r) => (
+              <RChip
+                key={r}
+                r={r}
+                n={get[r]}
+                verb="Take from the bank:"
+                sub={view.bank ? <span className="muted">{bankLeft(r)} left</span> : null}
+                disabled={give[r] > 0 || getN >= credits || bankLeft(r) <= 0}
+                onAdd={() => setDraft({ ...draft, get: add(get, r, 1) })}
+                onRemove={() => setDraft({ ...draft, get: add(get, r, -1) })}
+              />
+            ))}
+          </div>
+        </div>
+        <button
+          type="button"
+          className="btn btn--primary btn--block bench__send"
+          disabled={!ok || busy}
+          aria-label="Trade with the bank"
+          onClick={() => {
+            act({ type: 'bankTrade', give, get });
+            setDraft({ ...draft, give: emptyCounts(), get: emptyCounts() });
+          }}
+        >
+          {busy ? <Spinner /> : <Landmark size={18} />}
+          {ok ? (
+            <>
+              Trade <Tokens counts={give} size={18} /> <ArrowRight size={16} /> <Tokens counts={get} size={18} />
+            </>
+          ) : (
+            'Trade with the bank'
+          )}
+        </button>
+      </>
+    );
+  } else {
+    const to = counter ? [counter.from] : draft.to;
+    const ok = totalCards(give) > 0 && totalCards(get) > 0 && canAfford(hand, give) && to.length > 0;
+    const allTo = to.length === others.length;
+    const toName = to.length === 1 ? playerById(view, to[0])?.name : null;
+    const sendLabel = counter ? 'Send counter-offer' : allTo && others.length > 1 ? 'Offer to everyone' : toName ? `Offer to ${toName}` : `Offer to ${to.length} players`;
+    body = (
+      <>
+        <div className="bench__row">
+          <div className="bench__label">
+            <span>You give</span>
+            <span className="bench__hint">tap here or your cards</span>
+          </div>
+          <div className="rchips" role="group" aria-label="Offer">
+            {RESOURCES.map((r) => (
+              <RChip
+                key={r}
+                r={r}
+                n={give[r]}
+                verb="Offer:"
+                sub={<span className="muted">{hand[r] - give[r]} left</span>}
+                disabled={hand[r] - give[r] <= 0}
+                onAdd={() => setDraft({ ...draft, give: add(give, r, 1), get: cleared(get, r) })}
+                onRemove={() => setDraft({ ...draft, give: add(give, r, -1) })}
+              />
+            ))}
+          </div>
+        </div>
+        <div className="bench__row">
+          <div className="bench__label">
+            <span>You want</span>
+          </div>
+          <div className="rchips" role="group" aria-label="Ask for">
+            {RESOURCES.map((r) => (
+              <RChip
+                key={r}
+                r={r}
+                n={get[r]}
+                verb="Ask for:"
+                sub={null}
+                disabled={false}
+                onAdd={() => setDraft({ ...draft, get: add(get, r, 1), give: cleared(give, r) })}
+                onRemove={() => setDraft({ ...draft, get: add(get, r, -1) })}
+              />
+            ))}
+          </div>
+        </div>
+        {!counter && others.length > 1 && (
+          <div className="bench__to" role="group" aria-label="Send to">
+            <span className="bench__tolabel">To</span>
             {others.map((p) => {
-              const on = to.includes(p.id);
+              const on = draft.to.includes(p.id);
               return (
                 <button
                   key={p.id}
                   type="button"
                   className={`tochip ${on ? 'is-on' : ''}`}
                   aria-pressed={on}
-                  onClick={() => setTo(on ? to.filter((x) => x !== p.id) : [...to, p.id])}
+                  aria-label={`Send to ${p.name}`}
+                  onClick={() => setDraft({ ...draft, to: on ? draft.to.filter((x) => x !== p.id) : [...draft.to, p.id] })}
                   style={{ ['--pc' as string]: `var(--pc-${p.color})` }}
                 >
                   <Avatar name={p.name} color={p.color} size={22} />
                   <span>{p.name}</span>
-                  <span className="muted num">{p.resourceCount}</span>
+                  {on && <Check size={13} strokeWidth={3} />}
                 </button>
               );
             })}
           </div>
-        </section>
-      )}
-      <button
-        type="button"
-        className="btn btn--primary btn--block btn--lg"
-        disabled={!ok || busy}
-        onClick={() => {
-          act({ type: 'offerTrade', give, get, to: counter ? undefined : to.length === others.length && !rush ? undefined : to, counterTo: seed.counterTo });
-          onDone();
-        }}
-      >
-        {busy ? <Spinner /> : <Check size={18} />} {counter ? 'Send counter-offer' : 'Send offer'}
-      </button>
-    </div>
-  );
-}
-
-// ── Open offers ─────────────────────────────────────────────────────────
-
-function Resp({ s }: { s: 'pending' | 'accepted' | 'declined' }) {
-  if (s === 'accepted') return <Check size={14} className="resp resp--yes" aria-label="accepted" />;
-  if (s === 'declined') return <X size={14} className="resp resp--no" aria-label="declined" />;
-  return <Clock size={13} className="resp resp--wait" aria-label="thinking" />;
-}
-
-function OfferCard({ view, o, act, onCounter }: { view: GameView; o: TradeOffer; act: (a: Action) => void; onCounter: (o: TradeOffer) => void }) {
-  const me = view.me!;
-  const hand = view.hand?.resources ?? null;
-  const from = view.players.find((p) => p.id === o.from);
-  const rush = view.settings.mode === 'rush';
-  const mine = o.from === me;
-
-  if (mine) {
-    return (
-      <motion.li layout className="offer offer--mine" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 30 }}>
-        <div className="offer__line">
-          <span className="offer__who">{o.counterTo ? 'Your counter' : 'Your offer'}</span>
-          <span className="offer__deal">
-            <Cards counts={o.give} /> <span className="offer__for">for</span> <Cards counts={o.get} />
-          </span>
-        </div>
-        <ul className="offer__resps">
-          {o.to.map((pid) => {
-            const p = view.players.find((x) => x.id === pid);
-            if (!p) return null;
-            const s = o.responses[pid] ?? 'pending';
-            return (
-              <li key={pid} className={`offer__resp offer__resp--${s}`}>
-                <Avatar name={p.name} color={p.color} size={22} />
-                <span className="offer__rname">{p.name}</span>
-                <Resp s={s} />
-                {s === 'accepted' && (
-                  <button type="button" className="btn btn--sm btn--primary" onClick={() => act({ type: 'confirmTrade', offerId: o.id, withPlayer: pid })}>
-                    Trade
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-        <button type="button" className="btn btn--sm btn--ghost offer__cancel" onClick={() => act({ type: 'cancelTrade', offerId: o.id })}>
-          <X size={14} /> Withdraw
+        )}
+        <button
+          type="button"
+          className="btn btn--primary btn--block bench__send"
+          disabled={!ok || busy}
+          aria-label={sendLabel}
+          onClick={() => {
+            const rush = view.settings.mode === 'rush';
+            act({ type: 'offerTrade', give, get, to: counter ? undefined : allTo && !rush ? undefined : to, counterTo: draft.counterTo });
+            onClose();
+          }}
+        >
+          {busy ? <Spinner /> : counter ? <CornerUpLeft size={18} /> : <ArrowLeftRight size={18} />}
+          {ok ? (
+            <span className="bench__sendtxt">
+              <span>{sendLabel}</span>
+              <span className="bench__sendsum">
+                <Tokens counts={give} size={16} /> for <Tokens counts={get} size={16} />
+              </span>
+            </span>
+          ) : (
+            <span>{totalCards(give) ? 'Now pick what you want' : 'Pick what you give'}</span>
+          )}
         </button>
-      </motion.li>
+      </>
     );
   }
 
-  if (!o.to.includes(me)) return null;
-  const my = o.responses[me] ?? 'pending';
-  const affordable = canAfford(hand, o.get);
-  if (rush && !affordable) return null;
-  if (my === 'declined') return null;
   return (
-    <motion.li layout className="offer" style={{ ['--pc' as string]: `var(--pc-${from?.color ?? 'white'})` }} initial={{ opacity: 0, y: 12, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, x: -30 }}>
-      <div className="offer__line">
-        {from && <Avatar name={from.name} color={from.color} size={24} />}
-        <span className="offer__who">{from?.name ?? 'Someone'}{o.counterTo ? ' counters' : ''}</span>
-      </div>
-      <div className="offer__swap">
-        <span>
-          <span className="offer__tag">You get</span> <Cards counts={o.give} />
+    <motion.div
+      ref={ref}
+      className="bench"
+      role="dialog"
+      aria-modal="false"
+      aria-label={counter ? 'Counter-offer' : 'Trade'}
+      tabIndex={-1}
+      initial={{ opacity: 0, y: 24 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 24, transition: { duration: 0.14 } }}
+      transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      {head}
+      {counter && (
+        <p className="bench__orig">
+          {playerById(view, counter.from)?.name} offered <Tokens counts={counter.give} size={18} /> for <Tokens counts={counter.get} size={18} />. Change it and send it back.
+        </p>
+      )}
+      {body}
+    </motion.div>
+  );
+}
+
+// ── Offer cards ─────────────────────────────────────────────────────────
+
+type Resp = 'pending' | 'accepted' | 'declined';
+const respOf = (o: TradeOffer, pid: PlayerId): Resp => o.responses[pid] ?? 'pending';
+
+function StatusPill({ s, countered }: { s: Resp; countered?: boolean }) {
+  if (countered && s !== 'accepted') return <span className="spill spill--counter">Countered</span>;
+  if (s === 'accepted')
+    return (
+      <span className="spill spill--yes">
+        <Check size={13} strokeWidth={3} /> Accepted
+      </span>
+    );
+  if (s === 'declined')
+    return (
+      <span className="spill spill--no">
+        <X size={13} strokeWidth={3} /> Declined
+      </span>
+    );
+  return (
+    <span className="spill spill--wait">
+      <i className="dots" aria-hidden="true">
+        <b />
+        <b />
+        <b />
+      </i>
+      Thinking
+    </span>
+  );
+}
+
+const cardMotion = {
+  layout: true,
+  initial: { opacity: 0, y: 18, scale: 0.97 },
+  animate: { opacity: 1, y: 0, scale: 1 },
+  exit: { opacity: 0, scale: 0.96, transition: { duration: 0.15 } },
+  transition: { type: 'spring' as const, stiffness: 520, damping: 36 },
+};
+
+function MyOffer({ view, o, act, pendingConfirm }: { view: GameView; o: TradeOffer; act: (a: Action) => void; pendingConfirm: boolean }) {
+  const rush = view.settings.mode === 'rush';
+  const counters = view.trades.filter((t) => t.counterTo === o.id);
+  const target = o.counterTo ? playerById(view, o.to[0]) : null;
+  const accepted = o.to.filter((pid) => respOf(o, pid) === 'accepted');
+  return (
+    <motion.li {...cardMotion} className="tcard tcard--mine" aria-label={o.counterTo ? 'Your counter-offer' : 'Your offer'}>
+      {rush && <ExpiryBar id={o.id} />}
+      <div className="tcard__head">
+        <span className="tcard__who">{o.counterTo ? `Your counter to ${target?.name ?? ''}` : 'Your offer'}</span>
+        <span className="tcard__deal">
+          <Tokens counts={o.give} /> <span className="tcard__for">for</span> <Tokens counts={o.get} />
         </span>
-        <span>
-          <span className="offer__tag">You give</span> <Cards counts={o.get} />
-        </span>
-      </div>
-      <div className="offer__btns">
-        {my === 'accepted' ? (
-          <span className="offer__waiting">
-            <Spinner size={14} /> Waiting for {from?.name}
-          </span>
-        ) : (
-          <button type="button" className="btn btn--sm btn--primary" disabled={!affordable} onClick={() => act({ type: 'respondTrade', offerId: o.id, response: 'accept' })} title={affordable ? undefined : "You don't have those cards"}>
-            <Check size={14} /> Accept
-          </button>
-        )}
-        <button type="button" className="btn btn--sm" onClick={() => act({ type: 'respondTrade', offerId: o.id, response: 'decline' })}>
-          <X size={14} /> {my === 'accepted' ? 'Back out' : 'Decline'}
+        <button type="button" className="btn btn--sm btn--ghost tcard__withdraw" onClick={() => act({ type: 'cancelTrade', offerId: o.id })}>
+          <Undo2 size={14} /> Withdraw
         </button>
-        {!rush && !o.counterTo && my !== 'accepted' && (
-          <button type="button" className="btn btn--sm btn--ghost" onClick={() => onCounter(o)}>
-            <CornerUpLeft size={14} /> Counter
-          </button>
-        )}
       </div>
+      {o.counterTo ? (
+        <p className="tcard__note">
+          <Spinner size={14} /> Waiting for {target?.name} to answer
+        </p>
+      ) : (
+        <>
+          <ul className="tresp" aria-label="Responses">
+            {o.to.map((pid) => {
+              const p = playerById(view, pid);
+              if (!p) return null;
+              const s = respOf(o, pid);
+              const cs = counters.filter((c) => c.from === pid);
+              return (
+                <li key={pid} className={`tresp__row tresp__row--${s}`} style={{ ['--pc' as string]: `var(--pc-${p.color})` }}>
+                  <div className="tresp__main">
+                    <Avatar name={p.name} color={p.color} size={28} dim={s === 'declined'} />
+                    <span className="tresp__name">{p.name}</span>
+                    <StatusPill s={s} countered={cs.length > 0} />
+                    {s === 'accepted' && (
+                      <button
+                        type="button"
+                        className="btn btn--primary btn--sm tresp__go"
+                        disabled={pendingConfirm}
+                        onClick={() => act({ type: 'confirmTrade', offerId: o.id, withPlayer: pid })}
+                      >
+                        <ArrowLeftRight size={15} /> Trade with {p.name}
+                      </button>
+                    )}
+                  </div>
+                  {cs.map((c) => (
+                    <div key={c.id} className="tresp__counter" aria-label={`Counter-offer from ${p.name}`}>
+                      <span className="tresp__ctext">
+                        <span className="tag">You give</span> <Tokens counts={c.get} size={18} short={shortOf(view.hand?.resources ?? null, c.get)} />
+                        <span className="tag">You get</span> <Tokens counts={c.give} size={18} />
+                      </span>
+                      <span className="tresp__cbtns">
+                        <button
+                          type="button"
+                          className="btn btn--sm btn--primary"
+                          disabled={!canAfford(view.hand?.resources, c.get)}
+                          onClick={() => act({ type: 'respondTrade', offerId: c.id, response: 'accept' })}
+                        >
+                          <Check size={14} /> Accept counter
+                        </button>
+                        <button type="button" className="btn btn--sm" aria-label={`Decline ${p.name}'s counter`} onClick={() => act({ type: 'respondTrade', offerId: c.id, response: 'decline' })}>
+                          <X size={14} />
+                        </button>
+                      </span>
+                    </div>
+                  ))}
+                </li>
+              );
+            })}
+          </ul>
+          {accepted.length === 0 && o.to.every((pid) => respOf(o, pid) !== 'pending') && counters.length === 0 && <p className="tcard__note">Nobody has accepted yet.</p>}
+        </>
+      )}
     </motion.li>
   );
 }
 
-export function Offers({ view, act, onCounter }: { view: GameView; act: (a: Action) => void; onCounter: (o: TradeOffer) => void }) {
-  if (!view.me) return null;
-  const me = view.me;
-  const relevant = view.trades.filter((o) => o.from === me || (o.to.includes(me) && o.responses[me] !== 'declined'));
+function IncomingOffer({ view, o, act, onCounter }: { view: GameView; o: TradeOffer; act: (a: Action) => void; onCounter: (o: TradeOffer) => void }) {
+  const me = view.me!;
+  const hand = view.hand?.resources ?? null;
+  const from = playerById(view, o.from);
+  const rush = view.settings.mode === 'rush';
+  const my = respOf(o, me);
+  const affordable = canAfford(hand, o.get);
+  const short = shortOf(hand, o.get);
+  const myCounter = view.trades.find((t) => t.counterTo === o.id && t.from === me);
+  const canCounter = !rush && !o.counterTo && my !== 'accepted' && !myCounter && view.players[view.currentPlayer]?.id === o.from;
   return (
-    <ul className="offers" aria-label="Trade offers" aria-live="polite">
-      <AnimatePresence initial={false}>
-        {relevant.map((o) => (
-          <OfferCard key={o.id} view={view} o={o} act={act} onCounter={onCounter} />
-        ))}
-      </AnimatePresence>
-    </ul>
+    <motion.li
+      {...cardMotion}
+      className={`tcard tcard--in ${my === 'accepted' ? 'is-accepted' : ''}`}
+      style={{ ['--pc' as string]: `var(--pc-${from?.color ?? 'white'})` }}
+      aria-label={`${o.counterTo ? 'Counter-offer' : 'Offer'} from ${from?.name ?? 'someone'}`}
+    >
+      {rush && <ExpiryBar id={o.id} />}
+      <div className="tcard__head">
+        {from && <Avatar name={from.name} color={from.color} size={28} />}
+        <span className="tcard__who">
+          {from?.name ?? 'Someone'}
+          <span className="tcard__verb">{o.counterTo ? ' counters your offer' : ' wants to trade'}</span>
+        </span>
+      </div>
+      <div className="tdeal">
+        <div className="tdeal__side tdeal__side--get">
+          <span className="tag">You get</span>
+          <Tokens counts={o.give} size={26} />
+        </div>
+        <ArrowLeftRight size={18} className="tdeal__arrow" aria-hidden="true" />
+        <div className="tdeal__side tdeal__side--give">
+          <span className="tag">You give</span>
+          <Tokens counts={o.get} size={26} short={short} />
+        </div>
+      </div>
+      {!affordable && my !== 'accepted' && <p className="tcard__warn">You need {dealText(short)} more</p>}
+      {my === 'accepted' ? (
+        <div className="tcard__btns">
+          <span className="tcard__waiting">
+            <Check size={16} strokeWidth={3} /> You accepted. {from?.name} picks a partner…
+          </span>
+          <button type="button" className="btn btn--sm" onClick={() => act({ type: 'respondTrade', offerId: o.id, response: 'decline' })}>
+            Back out
+          </button>
+        </div>
+      ) : myCounter ? (
+        <div className="tcard__btns">
+          <span className="tcard__waiting">You sent a counter-offer</span>
+          <button type="button" className="btn btn--sm" onClick={() => act({ type: 'respondTrade', offerId: o.id, response: 'decline' })}>
+            <X size={14} /> Decline
+          </button>
+        </div>
+      ) : (
+        <div className="tcard__btns">
+          <button type="button" className="btn btn--primary tcard__accept" disabled={!affordable} onClick={() => act({ type: 'respondTrade', offerId: o.id, response: 'accept' })}>
+            <Check size={18} strokeWidth={3} /> Accept
+          </button>
+          <button type="button" className="btn tcard__decline" onClick={() => act({ type: 'respondTrade', offerId: o.id, response: 'decline' })}>
+            <X size={18} /> Decline
+          </button>
+          {canCounter && (
+            <button type="button" className="btn tcard__counter" onClick={() => onCounter(o)}>
+              <CornerUpLeft size={16} /> Counter
+            </button>
+          )}
+        </div>
+      )}
+    </motion.li>
   );
 }
 
-export function hasVisibleOffers(view: GameView): boolean {
-  if (!view.me) return false;
+// ── Activity (others' offers, declined offers, receipts) ────────────────
+
+interface Receipt {
+  key: string;
+  node: ReactNode;
+  mine: boolean;
+}
+
+function Name({ view, id }: { view: GameView; id: PlayerId }) {
+  const p = playerById(view, id);
+  if (!p) return <b>someone</b>;
+  return <b className={`who who--${p.color}`}>{id === view.me ? 'You' : p.name}</b>;
+}
+
+function receiptFor(view: GameView, e: GameEvent, n: number): Receipt | null {
   const me = view.me;
-  const hand = view.hand?.resources ?? null;
-  return view.trades.some((o) => o.from === me || (o.to.includes(me) && o.responses[me] !== 'declined' && (view.settings.mode !== 'rush' || canAfford(hand, o.get))));
+  if (e.type === 'tradeCompleted') {
+    const mine = e.from === me || e.to === me;
+    if (mine) {
+      const other = e.from === me ? e.to : e.from;
+      const gave = e.from === me ? e.give : e.get;
+      const got = e.from === me ? e.get : e.give;
+      return {
+        key: `r${n}`,
+        mine: true,
+        node: (
+          <>
+            <Check size={16} strokeWidth={3} className="treceipt__ico" />
+            <span>
+              Traded with <Name view={view} id={other} />: gave <Tokens counts={gave} size={18} /> got <Tokens counts={got} size={18} />
+            </span>
+          </>
+        ),
+      };
+    }
+    return {
+      key: `r${n}`,
+      mine: false,
+      node: (
+        <>
+          <ArrowLeftRight size={14} />
+          <span>
+            <Name view={view} id={e.from} /> and <Name view={view} id={e.to} /> traded <Tokens counts={e.give} size={16} /> for <Tokens counts={e.get} size={16} />
+          </span>
+        </>
+      ),
+    };
+  }
+  if (e.type === 'bankTraded') {
+    const mine = e.player === me;
+    return {
+      key: `r${n}`,
+      mine,
+      node: (
+        <>
+          {mine ? <Check size={16} strokeWidth={3} className="treceipt__ico" /> : <Landmark size={14} />}
+          <span>
+            {mine ? 'Bank trade:' : <><Name view={view} id={e.player} /> traded with the bank:</>} <Tokens counts={e.give} size={mine ? 18 : 16} /> <ArrowRight size={13} />{' '}
+            <Tokens counts={e.get} size={mine ? 18 : 16} />
+          </span>
+        </>
+      ),
+    };
+  }
+  return null;
+}
+
+/** Offers this client closed: we remember them so "declined by all / expired" reads as feedback. */
+function closedNote(view: GameView, e: GameEvent, n: number, mineIds: Set<string>): Receipt | null {
+  if (e.type !== 'tradeCancelled' || !mineIds.has(e.offerId)) return null;
+  if (e.reason === 'declined') return { key: `c${n}`, mine: false, node: <><X size={14} /><span>Nobody took your offer</span></> };
+  if (e.reason === 'expired') return { key: `c${n}`, mine: false, node: <><X size={14} /><span>Your offer ran out of time</span></> };
+  return null;
+}
+
+const RECEIPT_MS = 4200;
+
+function useReceipts(shown: GameView): Receipt[] {
+  const [list, setList] = useState<(Receipt & { at: number })[]>([]);
+  const lastN = useRef<number | null>(null);
+  const mineIds = useRef(new Set<string>());
+  for (const t of shown.trades) if (t.from === shown.me) mineIds.current.add(t.id);
+  useEffect(() => {
+    const log = shown.log;
+    const top = log.length ? log[log.length - 1].n : 0;
+    if (lastN.current === null || top < lastN.current) {
+      lastN.current = top;
+      return;
+    }
+    const fresh: (Receipt & { at: number })[] = [];
+    for (const l of log) {
+      if (l.n <= lastN.current) continue;
+      if (l.event.type === 'tradeOffered' && l.event.offer.from === shown.me) mineIds.current.add(l.event.offer.id);
+      const r = receiptFor(shown, l.event, l.n) ?? closedNote(shown, l.event, l.n, mineIds.current);
+      if (r) fresh.push({ ...r, at: Date.now() });
+    }
+    lastN.current = top;
+    if (fresh.length) setList((xs) => [...xs, ...fresh].slice(-3));
+  }, [shown]);
+  useEffect(() => {
+    if (!list.length) return;
+    const due = Math.max(0, list[0].at + RECEIPT_MS - Date.now());
+    const t = setTimeout(() => setList((xs) => xs.filter((x) => x.at + RECEIPT_MS > Date.now() + 50)), due);
+    return () => clearTimeout(t);
+  }, [list]);
+  return list;
+}
+
+// ── The layer over the bottom of the board ───────────────────────────────
+
+export interface TradeLayerProps {
+  view: GameView;
+  shown: GameView;
+  act: (a: Action) => void;
+  draft: ReturnType<typeof useTradeDraft>;
+  busy: boolean;
+  pendingConfirm: boolean;
+  canBank: boolean;
+  canOffer: boolean;
+  compact: boolean;
+}
+
+export function TradeLayer({ view, shown, act, draft, busy, pendingConfirm, canBank, canOffer, compact }: TradeLayerProps) {
+  const me = view.me;
+  const receipts = useReceipts(shown);
+  const onCounter = useCallback((o: TradeOffer) => draft.open({ tab: 'players', give: { ...o.get }, get: { ...o.give }, counterTo: o.id, to: [o.from] }), [draft]);
+
+  const { mine, incoming, others, declined } = useMemo(() => {
+    const mine: TradeOffer[] = [];
+    const incoming: TradeOffer[] = [];
+    const others: TradeOffer[] = [];
+    const declined: TradeOffer[] = [];
+    if (!me) return { mine, incoming, others: view.trades, declined };
+    const myIds = new Set(view.trades.filter((t) => t.from === me).map((t) => t.id));
+    for (const o of view.trades) {
+      if (o.from === me) mine.push(o);
+      else if (o.counterTo && myIds.has(o.counterTo)) continue; // shown inside my offer card
+      else if (o.to.includes(me)) (respOf(o, me) === 'declined' ? declined : incoming).push(o);
+      else others.push(o);
+    }
+    return { mine, incoming, others, declined };
+  }, [view.trades, me]);
+
+  const rush = view.settings.mode === 'rush';
+  const showTicker = !(compact && draft.draft);
+  const tickerItems: { key: string; node: ReactNode; action?: ReactNode }[] = [];
+  if (showTicker) {
+    for (const o of others.slice(-2)) {
+      tickerItems.push({
+        key: o.id,
+        node: (
+          <>
+            <ArrowLeftRight size={14} />
+            <span>
+              <Name view={view} id={o.from} /> {o.counterTo ? 'counters' : 'offers'} {o.to.length === 1 ? <Name view={view} id={o.to[0]} /> : null} <Tokens counts={o.give} size={16} /> for <Tokens counts={o.get} size={16} />
+            </span>
+          </>
+        ),
+      });
+    }
+    if (!rush)
+      for (const o of declined.slice(-1)) {
+        tickerItems.push({
+          key: o.id,
+          node: (
+            <>
+              <X size={14} />
+              <span>
+                You declined <Name view={view} id={o.from} />: <Tokens counts={o.give} size={16} /> for <Tokens counts={o.get} size={16} />
+              </span>
+            </>
+          ),
+          action: (
+            <button type="button" className="btn btn--sm btn--ghost tline__btn" onClick={() => act({ type: 'respondTrade', offerId: o.id, response: 'accept' })} disabled={!canAfford(view.hand?.resources, o.get)}>
+              Accept after all
+            </button>
+          ),
+        });
+      }
+  }
+
+  return (
+    <div className={`tlayer ${compact ? 'tlayer--compact' : ''}`}>
+      <ul className="tlines" aria-label="Trade activity">
+        <AnimatePresence initial={false}>
+          {tickerItems.map((t) => (
+            <motion.li key={t.key} className="tline" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+              {t.node}
+              {t.action}
+            </motion.li>
+          ))}
+          {receipts.map((r) => (
+            <motion.li key={r.key} className={`tline ${r.mine ? 'treceipt' : ''}`} initial={{ opacity: 0, y: 10, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0 }} transition={{ type: 'spring', stiffness: 520, damping: 34 }}>
+              {r.node}
+            </motion.li>
+          ))}
+        </AnimatePresence>
+      </ul>
+      {me && (
+        <ul className="tcards" aria-label="Trade offers" aria-live="polite">
+          <AnimatePresence initial={false}>
+            {mine.map((o) => (
+              <MyOffer key={o.id} view={view} o={o} act={act} pendingConfirm={pendingConfirm} />
+            ))}
+            {incoming.filter((o) => o.id !== draft.draft?.counterTo).map((o) => (
+              <IncomingOffer key={o.id} view={view} o={o} act={act} onCounter={onCounter} />
+            ))}
+          </AnimatePresence>
+        </ul>
+      )}
+      <AnimatePresence>
+        {draft.draft && view.hand && (
+          <TradeComposer
+            key={draft.draft.counterTo ?? 'bench'}
+            view={view}
+            draft={draft.draft}
+            setDraft={draft.setDraft}
+            setTab={draft.setTab}
+            act={act}
+            onClose={draft.close}
+            busy={busy}
+            canBank={canBank}
+            canOffer={canOffer}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/** Per-player status of my open (non-counter) offers, for badges on the players list. */
+export function myOfferStatus(view: GameView): Record<PlayerId, Resp | 'countered'> {
+  const out: Record<PlayerId, Resp | 'countered'> = {};
+  const me = view.me;
+  if (!me) return out;
+  const rank = { declined: 0, pending: 1, countered: 2, accepted: 3 } as const;
+  for (const o of view.trades) {
+    if (o.from !== me || o.counterTo) continue;
+    for (const pid of o.to) {
+      let s: Resp | 'countered' = respOf(o, pid);
+      if (s !== 'accepted' && view.trades.some((t) => t.counterTo === o.id && t.from === pid)) s = 'countered';
+      if (out[pid] === undefined || rank[s] > rank[out[pid]]) out[pid] = s;
+    }
+  }
+  return out;
+}
+
+export function OfferBadge({ s }: { s: Resp | 'countered' }) {
+  const label = s === 'accepted' ? 'accepted your offer' : s === 'declined' ? 'declined your offer' : s === 'countered' ? 'countered your offer' : 'is thinking about your offer';
+  return (
+    <span className={`obadge obadge--${s}`} title={label} aria-label={label}>
+      {s === 'accepted' ? <Check size={11} strokeWidth={3.5} /> : s === 'declined' ? <X size={11} strokeWidth={3.5} /> : s === 'countered' ? <CornerUpLeft size={11} strokeWidth={3} /> : <i className="dots" aria-hidden="true"><b /><b /><b /></i>}
+    </span>
+  );
 }

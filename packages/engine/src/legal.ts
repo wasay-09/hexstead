@@ -1,7 +1,7 @@
 // Who the game waits on, every legal action (sampled for discards/trades), and
 // the timeout default action.
 import { RESOURCES, type Action, type GameState, type PlayerId, type Resource, type ResourceCounts } from './types';
-import { deriveRng, randInt, shuffle, type Rng } from './rng';
+import { deriveRng, shuffle, type Rng } from './rng';
 import { COSTS, canAfford, counts, emptyCounts } from './counts';
 import {
   buildAccess,
@@ -20,6 +20,7 @@ import {
   tradeWindow,
 } from './rules';
 import { MAX_OPEN_OFFERS } from './engine';
+import { greedyDiscard, pick, pickRichest, pickRobberTile, pickTopSpot, planRoad, setupRoadToward, vertexPips, vertexResources } from './strategy';
 
 /** Players the game is waiting on (for timers). Rush with nothing pending → []. */
 export function pendingActors(state: GameState): PlayerId[] {
@@ -47,28 +48,12 @@ function localRng(state: GameState, salt: string): Rng {
   return deriveRng(state.rng, `${salt}#${state.actionCounter}`);
 }
 
-function pick<T>(rng: Rng, arr: T[]): T | undefined {
-  return arr.length ? arr[randInt(rng, arr.length)] : undefined;
-}
-
 function randomDiscard(rng: Rng, hand: ResourceCounts, n: number): ResourceCounts {
   const cards: Resource[] = [];
   for (const r of RESOURCES) for (let i = 0; i < hand[r]; i++) cards.push(r);
   shuffle(rng, cards);
   const out = emptyCounts();
   for (const r of cards.slice(0, n)) out[r]++;
-  return out;
-}
-
-function greedyDiscard(hand: ResourceCounts, n: number): ResourceCounts {
-  const left = { ...hand };
-  const out = emptyCounts();
-  for (let i = 0; i < n; i++) {
-    let best: Resource = RESOURCES[0];
-    for (const r of RESOURCES) if (left[r] > left[best]) best = r;
-    left[best]--;
-    out[best]++;
-  }
   return out;
 }
 
@@ -200,21 +185,36 @@ export function legalActions(state: GameState, player: PlayerId): Action[] {
   return out;
 }
 
-/** What to do for `player` when their timer runs out (null if nothing is required of them). */
+/**
+ * What to do for `player` when their timer runs out (null if nothing is required
+ * of them). Deterministic for a given state. Conservative: it never spends cards.
+ * - setup settlement: random among the top 3 legal spots by pip sum (ties → diversity);
+ *   setup road: toward the best open spot reachable from that settlement;
+ * - robber: the tile hurting opponents most (pips × their buildings), never your own if avoidable;
+ * - steal: the victim with the most cards; discard: from the largest piles;
+ * - otherwise roll / end the turn; Road Building roads head for the best open spot.
+ */
 export function autoAction(state: GameState, player: PlayerId): Action | null {
   const s = state;
   if (!pendingActors(s).includes(player)) return null;
   const p = s.players.find((x) => x.id === player)!;
   const rng = localRng(s, `auto:${player}`);
   const owed = s.pendingDiscards[player];
-  if (owed !== undefined) return { type: 'discard', resources: randomDiscard(rng, p.resources, owed) };
+  if (owed !== undefined) return { type: 'discard', resources: greedyDiscard(p.resources, owed) };
+  const spot = (v: number) => vertexPips(s, v) + 0.1 * vertexResources(s, v).length;
+  const robberTile = () => {
+    const t = pickRobberTile(rng, s, player, legalRobberTiles(s, player));
+    return t === undefined ? null : ({ type: 'moveRobber', tile: t } as const);
+  };
   switch (s.phase) {
     case 'setup': {
       if (s.setup?.step === 'settlement') {
-        const v = pick(rng, legalSettlementVertices(s, player));
+        const v = pickTopSpot(rng, s, legalSettlementVertices(s, player));
         return v === undefined ? null : { type: 'placeSettlement', vertex: v };
       }
-      const e = pick(rng, legalRoadEdges(s, player));
+      const from = s.setup?.lastSettlement;
+      const edges = legalRoadEdges(s, player);
+      const e = from === null || from === undefined ? pick(rng, edges) : setupRoadToward(rng, s, from, edges, spot);
       return e === undefined ? null : { type: 'placeRoad', edge: e };
     }
     case 'preRoll':
@@ -223,29 +223,25 @@ export function autoAction(state: GameState, player: PlayerId): Action | null {
     case 'specialBuild':
       return { type: 'endTurn' };
     case 'roadBuilding': {
-      const e = pick(rng, legalRoadEdges(s, player));
+      const edges = legalRoadEdges(s, player);
+      const plan = planRoad(s, player, spot);
+      const e = plan && edges.includes(plan.edge) ? plan.edge : pick(rng, edges);
       return e === undefined ? null : { type: 'placeRoad', edge: e };
     }
-    case 'moveRobber': {
-      const t = pick(rng, legalRobberTiles(s, player));
-      return t === undefined ? null : { type: 'moveRobber', tile: t };
-    }
+    case 'moveRobber':
+      return robberTile();
     case 'steal': {
-      const v = pick(rng, robberCandidates(s, player, s.robber));
+      const v = pickRichest(rng, s, robberCandidates(s, player, s.robber));
       return v === undefined ? null : { type: 'steal', victim: v };
     }
     case 'rush': {
       const r = s.rush?.robber;
       if (!r || r.player !== player) return null;
-      if (r.step === 'move') {
-        const t = pick(rng, legalRobberTiles(s, player));
-        return t === undefined ? null : { type: 'moveRobber', tile: t };
-      }
-      const v = pick(rng, r.candidates);
+      if (r.step === 'move') return robberTile();
+      const v = pickRichest(rng, s, r.candidates);
       return v === undefined ? null : { type: 'steal', victim: v };
     }
     default:
       return null;
   }
 }
-

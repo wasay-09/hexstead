@@ -1,0 +1,70 @@
+/* Sound settings popover (ui/SoundControl.tsx) */
+.sound-pop {
+  position: fixed;
+  z-index: 96;
+  width: min(240px, calc(100vw - 16px));
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop);
+  display: grid;
+  gap: var(--sp-3);
+  animation: sound-pop-in 160ms var(--ease-out, ease-out) both;
+}
+@keyframes sound-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sound-pop {
+    animation: none;
+  }
+}
+.sound-pop__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+.sound-pop__title {
+  font-weight: 750;
+  font-size: var(--fs-md);
+}
+.sound-pop__vol {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.sound-pop__vol input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* /design: sound preview grid */
+.sound-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--sp-2);
+}
+.sound-grid .btn {
+  justify-content: flex-start;
+  text-align: left;
+  height: auto;
+  min-height: 44px;
+  padding-block: 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  white-space: normal;
+}
+.sound-grid__when {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text-muted);
+}

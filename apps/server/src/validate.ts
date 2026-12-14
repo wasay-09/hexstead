@@ -2,7 +2,7 @@
 // move legal?) are the engine's job; this only guarantees the engine and the
 // room logic receive well-formed values.
 import { PLAYER_COLORS, RESOURCES } from './types';
-import type { Action, ClientMsg, GameSettings, PlayerColor, Resource, ResourceCounts } from './types';
+import type { Action, BotLevel, ClientMsg, GameSettings, PlayerColor, Resource, ResourceCounts } from './types';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -12,6 +12,8 @@ const isStr = (v: unknown, max = 200): v is string => typeof v === 'string' && v
 const isResource = (v: unknown): v is Resource => typeof v === 'string' && (RESOURCES as readonly string[]).includes(v);
 export const isColor = (v: unknown): v is PlayerColor =>
   typeof v === 'string' && (PLAYER_COLORS as string[]).includes(v);
+
+const isBotLevel = (v: unknown): v is BotLevel => v === 'easy' || v === 'medium' || v === 'hard';
 
 class Invalid extends Error {}
 function fail(msg: string): never {
@@ -178,6 +180,12 @@ export function parseClientMsg(raw: string): ParseResult {
         return { ok: true, msg: { t: 'setReady', ready: v.ready } };
       case 'kick':
         return { ok: true, msg: { t: 'kick', player: playerId(v.player) } };
+      case 'addBot':
+        if (!isBotLevel(v.level)) fail('level must be easy, medium or hard');
+        return { ok: true, msg: { t: 'addBot', level: v.level } };
+      case 'setBotLevel':
+        if (!isBotLevel(v.level)) fail('level must be easy, medium or hard');
+        return { ok: true, msg: { t: 'setBotLevel', player: playerId(v.player), level: v.level } };
       case 'chat':
         if (!isStr(v.text, 2000)) fail('text required');
         return { ok: true, msg: { t: 'chat', text: v.text } };

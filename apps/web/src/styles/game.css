@@ -160,11 +160,6 @@
   position: relative;
   min-width: 0;
 }
-.dock__offers {
-  max-height: 38vh;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
 .game-loading {
   min-height: 100dvh;
   display: grid;
@@ -888,6 +883,24 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Bot badge next to a computer player's name. */
+.pbot {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  vertical-align: -3px;
+}
+.pchip__name .pbot {
+  width: 15px;
+  height: 15px;
+  margin-right: 3px;
+}
 .prow__offline {
   display: inline-flex;
   align-items: center;
@@ -1455,11 +1468,6 @@
   padding: 12px;
   min-height: 0;
 }
-.panel--offers {
-  flex: none;
-  max-height: 45%;
-  overflow-y: auto;
-}
 .panel--logchat {
   flex: 1;
   display: flex;
@@ -1472,105 +1480,6 @@
   font-weight: 800;
   color: var(--text-muted);
   margin-bottom: 8px;
-}
-.offers {
-  display: grid;
-  gap: 8px;
-}
-.offer {
-  --pc: var(--pc-white);
-  display: grid;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--raised);
-  border: 1px solid var(--border);
-  border-left: 4px solid var(--pc);
-  box-shadow: var(--shadow-card);
-}
-.offer--mine {
-  border-left-color: var(--accent);
-}
-.offer__line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.offer__who {
-  font-weight: 800;
-}
-.offer__deal {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.offer__for {
-  font-size: var(--fs-xs);
-  color: var(--text-muted);
-  font-weight: 700;
-}
-.offer__swap {
-  display: flex;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.offer__swap > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.offer__tag {
-  font-size: 11px;
-  font-weight: 800;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.offer__btns {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.offer__waiting {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fs-sm);
-  font-weight: 700;
-  color: var(--text-muted);
-}
-.offer__resps {
-  display: grid;
-  gap: 4px;
-}
-.offer__resp {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 34px;
-  font-size: var(--fs-sm);
-  font-weight: 700;
-}
-.offer__resp--declined {
-  opacity: 0.5;
-}
-.offer__rname {
-  flex: 1;
-}
-.offer__cancel {
-  justify-self: start;
-}
-.resp--yes {
-  color: var(--success);
-}
-.resp--no {
-  color: var(--danger);
-}
-.resp--wait {
-  color: var(--text-muted);
-  animation: blink 1.4s ease-in-out infinite;
 }
 .cards-inline {
   display: inline-flex;
@@ -1590,47 +1499,6 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-.composer {
-  display: grid;
-  gap: 14px;
-}
-.composer__sec {
-  display: grid;
-  gap: 8px;
-}
-.composer__h {
-  font-size: var(--fs-sm);
-  font-weight: 800;
-}
-.composer__arrow {
-  display: grid;
-  place-items: center;
-  color: var(--text-muted);
-  margin: -6px 0;
-}
-.composer__to {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.tochip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 38px;
-  padding: 0 10px 0 6px;
-  border-radius: var(--r-pill);
-  border: 1.5px solid var(--border);
-  background: var(--raised);
-  font-weight: 700;
-  font-size: var(--fs-sm);
-  opacity: 0.6;
-}
-.tochip.is-on {
-  border-color: var(--pc);
-  opacity: 1;
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--pc) 22%, transparent);
 }
 .seg-ico {
   display: inline-flex;
@@ -1684,29 +1552,6 @@
 }
 .picker--big .picker__btn {
   padding: 10px 2px 8px;
-}
-.tray {
-  min-height: 46px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  align-items: center;
-  padding: 6px;
-  border-radius: var(--r-md);
-  border: 1.5px dashed var(--border-strong);
-  background: var(--surface-2);
-}
-.tray__empty {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-faint);
-  padding: 0 6px;
-}
-.tray__card {
-  padding: 0;
-  border: 0;
-  background: none;
-  border-radius: 7px;
 }
 
 /* ── Dialog contents ────────────────────────────────────────────────── */
@@ -2333,11 +2178,6 @@
   color: var(--text-muted);
 }
 
-.game--phone .dock__offers .offer,
-.game--mid .dock__offers .offer {
-  padding: 8px 10px;
-  gap: 6px;
-}
 .game--phone .pstrip {
   mask-image: linear-gradient(90deg, #000 85%, transparent);
 }

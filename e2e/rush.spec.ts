@@ -93,6 +93,7 @@ test('F08: rush 2 players — dice every 8 s, vote to roll, discard lock, altern
     const card = guest.page.getByRole('list', { name: 'Trade offers' }).getByRole('listitem').filter({ hasText: 'Ada' });
     await expect(card).toBeVisible();
     await expect(card.getByRole('button', { name: 'Counter' })).toHaveCount(0); // no counters in rush
+    await expect(card.locator('.tcard__expiry')).toBeVisible(); // the 10 s expiry bar
     await card.getByRole('button', { name: 'Decline' }).click();
     await expect.poll(async () => (await view(host)).trades.length).toBe(0);
   }

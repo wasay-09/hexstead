@@ -1,5 +1,5 @@
 // WebSocket protocol between apps/web and apps/server. JSON messages.
-import type { Action, GameEvent, GameSettings, GameView, PlayerColor, PlayerId } from './types';
+import type { Action, BotLevel, GameEvent, GameSettings, GameView, PlayerColor, PlayerId } from './types';
 
 export interface RoomPlayer {
   id: PlayerId; // seat id inside the room, e.g. "p0"
@@ -8,6 +8,8 @@ export interface RoomPlayer {
   isHost: boolean;
   ready: boolean;
   connected: boolean;
+  /** Set for computer players (always ready and connected). */
+  bot?: BotLevel;
 }
 
 export interface RoomInfo {
@@ -46,7 +48,9 @@ export type ClientMsg =
   | { t: 'updateSettings'; settings: Partial<GameSettings> } // host only, lobby only
   | { t: 'setColor'; color: PlayerColor }
   | { t: 'setReady'; ready: boolean }
-  | { t: 'kick'; player: PlayerId } // host only
+  | { t: 'kick'; player: PlayerId } // host only (also removes a bot)
+  | { t: 'addBot'; level: BotLevel } // host only, lobby only
+  | { t: 'setBotLevel'; player: PlayerId; level: BotLevel } // host only, lobby only
   | { t: 'startGame' } // host only
   | { t: 'action'; action: Action; seq: number }
   | { t: 'chat'; text: string }

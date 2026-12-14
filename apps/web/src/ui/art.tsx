@@ -4,7 +4,7 @@ import type { DevCard, PlayerColor, Resource } from '../game/types';
 import { RESOURCE_LABEL, DEV_LABEL } from '../game/labels';
 
 /** Glyph paths in a 24×24 box. `cut` is the colour used for carved detail lines. */
-export function ResourceGlyph({ resource, color = 'currentColor', cut = 'transparent' }: { resource: Resource; color?: string; cut?: string }) {
+export function ResourceGlyph({ resource, color = 'currentColor', cut = 'transparent', glint = true }: { resource: Resource; color?: string; cut?: string; glint?: boolean }) {
   switch (resource) {
     case 'brick':
       return (
@@ -34,26 +34,54 @@ export function ResourceGlyph({ resource, color = 'currentColor', cut = 'transpa
         </g>
       );
     case 'grain':
+      // a tied sheaf: three wheat ears fanned over a flared bundle of stems
       return (
-        <g fill={color}>
-          <rect x="11.2" y="7" width="1.6" height="14.5" rx=".8" />
-          <ellipse cx="12" cy="4.6" rx="1.7" ry="2.6" />
-          {[8.6, 12.4, 16.2].map((y) => (
-            <g key={y}>
-              <ellipse cx="9.2" cy={y} rx="1.6" ry="2.6" transform={`rotate(-38 9.2 ${y})`} />
-              <ellipse cx="14.8" cy={y} rx="1.6" ry="2.6" transform={`rotate(38 14.8 ${y})`} />
+        <g>
+          {[-34, 34, 0].map((a) => (
+            <g key={a} transform={`translate(12 13.9) rotate(${a}) scale(${a ? 0.9 : 1})`}>
+              <path d="M0 .5v-5" stroke={color} strokeWidth="1.7" strokeLinecap="round" />
+              <WheatEar color={color} cut={cut} front={a === 0} />
             </g>
           ))}
+          <path fill={color} d="M10.1 15.3h3.8l2.9 5.6c.3.6-.1 1.1-.7 1.1H7.9c-.6 0-1-.5-.7-1.1Z" />
+          <path d="M11.1 16.6 9.9 20.7M12 16.6v4.1M12.9 16.6l1.2 4.1" stroke={cut} strokeWidth=".75" strokeLinecap="round" opacity=".55" />
+          <rect x="9.2" y="13.1" width="5.6" height="2.5" rx="1.2" fill={color} stroke={cut} strokeWidth=".85" />
         </g>
       );
     case 'ore':
+      // a heap of faceted ore chunks, glinting
       return (
-        <g>
-          <path fill={color} d="M3.5 17.2 7.4 8.4l6-3.6 6.9 5.6-1 7.6-8.7 2.8Z" />
-          <path d="M7.4 8.4l4.4 4.2 1.6-7.8M11.8 12.6l-1.2 7.6M11.8 12.6l8.5-2.2" fill="none" stroke={cut} strokeWidth="1.1" strokeLinejoin="round" opacity=".6" />
+        <g strokeLinejoin="round">
+          <path fill={color} d="M2.8 17 4.2 10.4 8.9 7.6 12.6 10.6 11.8 17.6Z" />
+          <path fill={cut} opacity=".4" d="M8.9 7.6 12.6 10.6 11.8 17.6 8.4 12.6Z" />
+          <path fill={color} d="M12.4 13.6 13.1 6.4 17.2 3.6 21.2 6.9 21.1 14.2Z" />
+          <path fill={cut} opacity=".4" d="M17.2 3.6 21.2 6.9 21.1 14.2 17.5 9.6Z" />
+          <path fill={color} stroke={cut} strokeWidth="1" d="M5.2 20.8 6.2 14.6 11.9 11.2 18.1 13 19.6 19 13.8 21.8Z" />
+          <path fill={cut} opacity=".2" d="M6.2 14.6 11.4 16.4 13.8 21.8 5.2 20.8Z" />
+          <path fill={cut} opacity=".45" d="M18.1 13 19.6 19 13.8 21.8 11.4 16.4Z" />
+          <path fill={color} d="M15.7 15.4l1.2-1.2 1.2 1.2-1.2 1.2ZM14.7 18.9l.8-.8.8.8-.8.8Z" />
+          {glint && <path fill={color} d="M4.6 1.9 5.4 4.1 7.6 4.9 5.4 5.7 4.6 7.9 3.8 5.7 1.6 4.9 3.8 4.1Z" />}
         </g>
       );
   }
+}
+
+/** One ear of wheat, pointing up from (0,0): paired kernels, a tip and a spine. */
+function WheatEar({ color, cut, front }: { color: string; cut: string; front?: boolean }) {
+  const k = 'M0-2C1.45-1.1 1.45 1.1 0 2-1.45 1.1-1.45-1.1 0-2Z';
+  return (
+    // the front ear gets a hairline so it separates from the two behind it
+    <g fill={color} stroke={front ? cut : 'none'} strokeWidth=".55" paintOrder="stroke">
+      {[-5.1, -7.4, -9.7].map((y) => (
+        <g key={y}>
+          <path d={k} transform={`translate(-1.3 ${y}) rotate(-24)`} />
+          <path d={k} transform={`translate(1.3 ${y}) rotate(24)`} />
+        </g>
+      ))}
+      <path d={k} transform="translate(0 -11.6) scale(.95 1)" />
+      <path d="M0-4.6v-6.2" stroke={cut} strokeWidth=".7" strokeLinecap="round" opacity=".5" />
+    </g>
+  );
 }
 
 const RES_BG: Record<Resource, string> = {

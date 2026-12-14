@@ -75,18 +75,20 @@ function Tuft({ x, y }: { x: number; y: number }) {
     />
   );
 }
-function Peak({ x, y, s = 1 }: { x: number; y: number; s?: number }) {
+/** A heap of ore chunks: the ore glyph in steel tones, on a soft shadow. */
+function OreHeap({ x, y, s = 1, glint }: { x: number; y: number; s?: number; glint?: boolean }) {
   return (
     <g transform={`translate(${x} ${y}) scale(${s})`}>
-      <path d="M-0.24 0.12 0 -0.22 0.24 0.12Z" fill="var(--t-ore-ink)" />
-      <path d="M0 -0.22 0.24 0.12H0.02Z" fill="#4c5670" />
-      <path d="M-0.08 -0.105 0 -0.22 0.08 -0.105 0.03 -0.08 0 -0.11 -0.035 -0.075Z" fill="#eef1f6" />
+      <ellipse cy="0.19" rx="0.28" ry="0.055" fill="#3f485c" opacity=".35" />
+      <g transform="scale(0.024) translate(-12 -13.2)">
+        <ResourceGlyph resource="ore" color="#d3d9e4" cut="#2e3648" glint={!!glint} />
+      </g>
     </g>
   );
 }
 function Sheaf({ x, y }: { x: number; y: number }) {
   return (
-    <g transform={`translate(${x - 0.12} ${y - 0.13}) scale(0.011)`}>
+    <g transform={`translate(${x} ${y}) scale(0.0155) translate(-12 -12)`}>
       <ResourceGlyph resource="grain" color="var(--t-grain-ink)" />
     </g>
   );
@@ -139,11 +141,11 @@ function Motif({ tile }: { tile: Tile }) {
     case 'ore':
       inner = (
         <>
-          <Peak x={-0.46} y={-0.28} s={1.15} />
-          <Peak x={0.48} y={-0.3} s={0.9} />
-          <Peak x={0.5} y={0.38} s={1} />
-          <Peak x={-0.52} y={0.4} s={0.8} />
-          <Peak x={0} y={0.66} s={0.6} />
+          <OreHeap x={-0.48} y={-0.3} s={1.1} glint />
+          <OreHeap x={0.5} y={-0.32} s={0.9} />
+          <OreHeap x={0.52} y={0.36} s={1} glint />
+          <OreHeap x={-0.52} y={0.38} s={0.85} />
+          <OreHeap x={0} y={0.66} s={0.62} />
         </>
       );
       break;

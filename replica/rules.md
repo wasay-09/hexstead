@@ -194,15 +194,33 @@ In rush the "roller" for balancing is the player who will move the robber
 ## 7. Timers (server)
 
 Classic `turnTimer` T (0 = none):
-- Setup placement: T per placement (settlement+road together), auto = random legal.
+- Setup placement: T per placement (settlement+road together).
 - preRoll/main: T for the turn; auto = roll if needed, then end turn.
-- Discard: max(15 s, T/2) for everyone owing; auto = random discard.
-- Robber move/steal: max(15 s, T/2); auto = random legal tile / random victim.
-- Road building: same as robber; auto = random legal roads.
+- Discard: max(15 s, T/2) for everyone owing.
+- Robber move/steal: max(15 s, T/2).
+- Road building: same as robber.
 - Special build: max(15 s, T/2) each; auto = end.
 Rush: setup placements 15 s each; discard 15 s; robber 15 s; dice every `rushDiceInterval`.
 `autoAction(state, player)` returns the legal default; the server applies it with an
-`autoAction` event.
+`autoAction` event. Defaults (deterministic per state, never spend cards):
+- setup settlement: random among the top 3 legal vertices by pip sum (2/12 = 1 … 6/8 = 5,
+  ties by resource diversity); setup road: toward the best open spot reachable from it;
+- discard: always from the largest pile;
+- robber: the tile hurting opponents most (pips × their buildings, a city counts double),
+  never one touching the mover's own buildings when avoidable (friendly robber respected);
+- steal: the victim with the most cards; road building: toward the best open spot.
+
+Offline players: when everyone the game waits on is a disconnected human, the server
+auto-acts after `offlineGraceMs` (5 s) — also with T = 0 — capped by the normal timer;
+reconnecting during the grace restores the normal remaining time. While no human player
+is connected at all, every timer (turn, sub, Rush dice, trade expiry) and the bots pause
+and later resume with their remaining time; a room with no connected member is closed
+after 5 minutes.
+
+Bots (server): computer seats decide with `botAction(view, level, rng)` from their own
+redacted view, after a short think delay, through the normal action path. A rejected or
+missing decision falls back to `autoAction` / end turn; a bot's unanswered trade offer is
+withdrawn after a few seconds.
 
 ## 8. Hidden information (playerView / redactEvent)
 

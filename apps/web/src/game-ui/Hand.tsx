@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import type { DevCard, GameView } from '../game/types';
+import type { DevCard, GameView, Resource, ResourceCounts } from '../game/types';
 import { RESOURCES } from '../game/types';
 import { ResCardArt, DevCardArt } from '../ui/art';
 import { anchors } from '../anim/fx';
@@ -9,11 +9,23 @@ import { canPlayDevCard } from '../game/engine';
 import { useBump } from './Players';
 import { Dialog } from '../ui/controls';
 
-function ResSlot({ r, n, showEmpty }: { r: (typeof RESOURCES)[number]; n: number; showEmpty: boolean }) {
+/** Tap-to-trade: when set, resource cards become buttons that feed the trade bench. */
+export interface HandPick {
+  /** Cards already put on the bench, per resource. */
+  counts: ResourceCounts | null;
+  onPick: (r: Resource) => void;
+  /** e.g. "Offer" / "Give to the bank". */
+  verb: string;
+  /** Per-resource: can this card be added right now? */
+  can: (r: Resource) => boolean;
+}
+
+function ResSlot({ r, n, showEmpty, pick }: { r: Resource; n: number; showEmpty: boolean; pick?: HandPick }) {
   const bump = useBump(n);
   if (!n && !showEmpty) return null;
-  return (
-    <li className={`hcard ${n ? '' : 'is-empty'}`} ref={anchors.ref(`hand:${r}`)} aria-label={`${RESOURCE_LABEL[r]}: ${n}`}>
+  const used = pick?.counts?.[r] ?? 0;
+  const inner = (
+    <>
       <span key={bump} className={`hcard__art ${bump ? 'pop' : ''}`}>
         <ResCardArt resource={r} />
         {n > 1 && <span className="hcard__stack" aria-hidden="true" />}
@@ -21,6 +33,22 @@ function ResSlot({ r, n, showEmpty }: { r: (typeof RESOURCES)[number]; n: number
       <span key={`n${bump}`} className={`hcard__count num ${bump ? 'bump' : ''}`}>
         {n}
       </span>
+      {used > 0 && (
+        <span className="hcard__used num" aria-hidden="true">
+          −{used}
+        </span>
+      )}
+    </>
+  );
+  return (
+    <li className={`hcard ${n ? '' : 'is-empty'} ${pick && n ? 'is-pickable' : ''} ${used ? 'is-used' : ''}`} ref={anchors.ref(`hand:${r}`)} aria-label={pick && n > 0 ? undefined : `${RESOURCE_LABEL[r]}: ${n}`}>
+      {pick && n > 0 ? (
+        <button type="button" className="hcard__btn" disabled={!pick.can(r)} onClick={() => pick.onPick(r)} aria-label={`${pick.verb}: ${RESOURCE_LABEL[r]} from your hand (${n}${used ? `, ${used} on the table` : ''})`}>
+          {inner}
+        </button>
+      ) : (
+        inner
+      )}
     </li>
   );
 }
@@ -31,7 +59,7 @@ function devCounts(cards: DevCard[]) {
   return m;
 }
 
-export function Hand({ view, onPlay, compact }: { view: GameView; onPlay: (card: DevCard) => void; compact?: boolean }) {
+export function Hand({ view, onPlay, compact, pick }: { view: GameView; onPlay: (card: DevCard) => void; compact?: boolean; pick?: HandPick }) {
   const hand = view.hand;
   const [open, setOpen] = useState<DevCard | null>(null);
   if (!hand || !view.me) return <div className="hand hand--spectator">Watching</div>;
@@ -46,7 +74,7 @@ export function Hand({ view, onPlay, compact }: { view: GameView; onPlay: (card:
     <div className={`hand ${compact ? 'hand--compact' : ''}`}>
       <ul className="hand__res" ref={anchors.ref('hand')} aria-label={`Your resources, ${total} cards`}>
         {RESOURCES.map((r) => (
-          <ResSlot key={r} r={r} n={hand.resources[r]} showEmpty />
+          <ResSlot key={r} r={r} n={hand.resources[r]} showEmpty pick={pick} />
         ))}
       </ul>
       <ul className="hand__dev" ref={anchors.ref('devhand')} aria-label="Your development cards">
