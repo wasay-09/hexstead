@@ -20,7 +20,9 @@ type P = Awaited<ReturnType<typeof newPlayer>>;
 /** Click a board target; on touch a confirm bar may need confirming. */
 async function placeOn(p: P, label: RegExp) {
   const t = p.page.getByLabel(label).first();
-  await t.click({ force: true });
+  // Bounded: a server update can re-render the target mid-click (seen over real network latency);
+  // without a timeout the click retries forever. The caller's loop re-checks the game state anyway.
+  await t.click({ force: true, timeout: 10_000 }).catch(() => {});
   const confirm = p.page.getByRole('group', { name: 'Confirm placement' }).getByRole('button').first();
   if (await confirm.isVisible().catch(() => false)) await confirm.click();
 }
@@ -92,7 +94,8 @@ test('three browsers: create room, settings, join, start, full setup, turns', as
           // discard dialog: click cards until the confirm button enables, then confirm
           const confirm = dlg.getByRole('button', { name: /discard|confirm|steal|take/i }).last();
           for (let c = 0; c < 15 && !(await confirm.isEnabled().catch(() => false)); c++) {
-            const cards = dlg.locator('button:not([disabled])');
+            // Only "More: …" steppers (clicking any enabled button would undo with "Fewer" and loop).
+            const cards = dlg.locator('button:not([disabled])[aria-label^="More"], button:not([disabled]):not([aria-label])');
             const n = await cards.count();
             if (!n) break;
             await cards.first().click();
